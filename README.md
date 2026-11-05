@@ -28,18 +28,29 @@ El resultado de una orden de bloqueo no se presenta como el estado actual de las
 - HACS instalado y configurado, para la instalación desde HACS.
 - Cuenta de myChevrolet con el vehículo asociado y un plan OnStar que habilite las funciones utilizadas.
 
-## Instalación con el botón de HACS
+## Instalación desde HACS
+
+La integración está incluida en el catálogo de HACS.
+
+1. Abrir **HACS** y buscar **OnStar Chevrolet Uruguay**.
+2. Abrir la integración y seleccionar **Descargar**.
+3. Reiniciar Home Assistant.
+4. Continuar con la configuración indicada más abajo.
+
+### Acceso directo con el botón de HACS
 
 [![Abrir repositorio en HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=dgg006&repository=onstar-chevrolet-uruguay&category=integration)
 
 1. Pulsar el botón y elegir la dirección de tu Home Assistant si se solicita.
-2. Confirmar la incorporación del repositorio en HACS.
+2. Abrir **OnStar Chevrolet Uruguay** en HACS.
 3. Descargar **OnStar Chevrolet Uruguay** y reiniciar Home Assistant.
 4. Continuar con la configuración indicada más abajo.
 
-El botón abre el repositorio personalizado en HACS; la descarga requiere confirmación. Si no abre tu instancia, utilizar los pasos manuales. Añadirlo como repositorio personalizado no implica que esté incluido en el catálogo predeterminado de HACS.
+El botón abre la página del repositorio en HACS; la descarga requiere confirmación. Si no abre tu instancia, buscar la integración directamente en HACS como se indica arriba.
 
-## Instalación manual en HACS
+### Alternativa: repositorio personalizado
+
+Si la integración todavía no aparece en el catálogo de tu instancia, también se puede agregar manualmente:
 
 1. Abrir HACS y entrar en el menú de **Repositorios personalizados**.
 2. Agregar `https://github.com/dgg006/onstar-chevrolet-uruguay`.
