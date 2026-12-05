@@ -77,6 +77,34 @@ def health_readings(health: dict) -> dict:
     return readings
 
 
+_ADVANCED_STATUS = {"NO_ACTION_REQUIRED": "Sin acción requerida", "NO ACTION REQUIRED": "Sin acción requerida"}
+
+
+def advanced_status(health: dict) -> dict | None:
+    """Summarise the vehicle's advanced diagnostics; None when the server omits them."""
+    advanced = health.get("advDiagnostics") if isinstance(health, dict) else None
+    if not isinstance(advanced, dict) or not advanced.get("advDiagnosticsStatus"):
+        return None
+    systems, problems = {}, []
+    for system in advanced.get("diagnosticSystems") or []:
+        label = system.get("systemLabel") or system.get("systemName") or "UNKNOWN"
+        systems[label] = system.get("systemStatus")
+        for sub in system.get("subSystems") or []:
+            codes = [str(code.get("dtcCode") or code.get("code") or code) if isinstance(code, dict)
+                     else str(code) for code in sub.get("dtcList") or []]
+            status = str(sub.get("subSystemStatus") or "")
+            if codes or status.upper().replace("_", " ") != "NO ACTION REQUIRED":
+                problems.append({"sistema": label, "subsistema": sub.get("subSystemLabel"),
+                                 "estado": status, "codigos": codes})
+    status = str(advanced["advDiagnosticsStatus"])
+    return {"status": status, "estado": _ADVANCED_STATUS.get(status.upper(), status),
+            "color": advanced.get("advDiagnosticsStatusColor"),
+            "recommended_action": advanced.get("recommendedAction") or None,
+            "systems": systems, "problems": problems, "updated_at": advanced.get("cts"),
+            "has_problem": bool(problems) or str(advanced.get("advDiagnosticsStatusColor") or "").upper()
+            not in ("", "GREEN")}
+
+
 class OnStarClient:
     """Blocking regional client: call through HA's executor."""
 

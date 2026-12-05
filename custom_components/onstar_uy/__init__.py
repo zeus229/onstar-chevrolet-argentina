@@ -11,7 +11,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryError, ConfigEntryNotReady
 
-from .client import OnStarAuthError, OnStarError, health_readings
+from .client import OnStarAuthError, OnStarError, advanced_status, health_readings
 from .credentials import KEY_FILENAME, SigningKeyError, make_client
 
 DOMAIN = "onstar_uy"
@@ -99,7 +99,7 @@ async def async_setup_entry(hass, entry):
             candidates = [p for p in [position, refresh.get("position"), state["last_location"]] if p]
             position = max(candidates, key=timestamp) if candidates else None
             state["last_location"] = position
-            return {"readings": readings, "location": position, "extra_status": extra_status,
+            return {"readings": readings, "advanced": advanced_status(result), "location": position, "extra_status": extra_status,
                     "refresh": {key: refresh[key] for key in ("health", "location")}}
         except OnStarAuthError as error:
             raise ConfigEntryAuthFailed(str(error)) from error

@@ -1,6 +1,11 @@
 """Fuel and odometer sensors with original vehicle timestamps."""
 import math
+from datetime import date
 from homeassistant.components.sensor import SensorEntity, SensorStateClass
+try:
+    from homeassistant.components.sensor import SensorDeviceClass
+except ImportError:  # unit tests stub the platform without it
+    SensorDeviceClass = None
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import DOMAIN
@@ -34,7 +39,8 @@ SENSORS = (
 
 async def async_setup_entry(hass, entry, async_add_entities):
     state = hass.data[DOMAIN][entry.entry_id]
-    async_add_entities([OnStarSensor(state, *description) for description in SENSORS])
+    async_add_entities([OnStarSensor(state, *description) for description in SENSORS]
+                       + [OnStarOilChangeDate(state), OnStarAdvancedDiagnostics(state)])
 
 
 class OnStarSensor(CoordinatorEntity, SensorEntity):
@@ -85,3 +91,50 @@ class OnStarSensor(CoordinatorEntity, SensorEntity):
                 "experimental": self.experimental,
                 "consulta_experimental": self.coordinator.data.get("extra_status") if self.experimental else None,
                 "resultado_actualizacion": self.coordinator.data.get("refresh", {}).get("health")}
+
+
+class OnStarOilChangeDate(OnStarSensor):
+    """Date of the last oil change recorded by the vehicle."""
+    _attr_device_class = SensorDeviceClass.DATE if SensorDeviceClass else "date"
+
+    def __init__(self, state):
+        super().__init__(state, "LAST_OIL_CHANGE_DATE", "Último cambio de aceite", None, "mdi:oil", None, False)
+
+    @property
+    def native_value(self):
+        value = self.coordinator.data["readings"].get(self.key, {}).get("value")
+        try:
+            return date.fromisoformat(str(value)[:10])
+        except (TypeError, ValueError):
+            return None
+
+
+class OnStarAdvancedDiagnostics(CoordinatorEntity, SensorEntity):
+    """Overall advanced-diagnostics status; systems and trouble codes as attributes."""
+    _attr_should_poll = False
+    _attr_has_entity_name = True
+    _attr_name = "Diagnóstico del vehículo"
+    _attr_icon = "mdi:car-wrench"
+
+    def __init__(self, state):
+        super().__init__(state["coordinator"])
+        self._attr_unique_id = state["vin"] + "_adv_diagnostics"
+        self._attr_device_info = {"identifiers": {(DOMAIN, state["vin"])}}
+
+    @property
+    def _advanced(self):
+        return self.coordinator.data.get("advanced")
+
+    @property
+    def native_value(self):
+        return self._advanced["estado"] if self._advanced else None
+
+    @property
+    def extra_state_attributes(self):
+        advanced = self._advanced
+        if not advanced:
+            return {}
+        return {"estado_original": advanced["status"], "color": advanced["color"],
+                "accion_recomendada": advanced["recommended_action"],
+                "sistemas": advanced["systems"], "problemas": advanced["problems"],
+                "actualizado_por_vehiculo": advanced["updated_at"]}
