@@ -85,22 +85,32 @@ def advanced_status(health: dict) -> dict | None:
     advanced = health.get("advDiagnostics") if isinstance(health, dict) else None
     if not isinstance(advanced, dict) or not advanced.get("advDiagnosticsStatus"):
         return None
-    systems, problems = {}, []
+    systems, detail, problems = {}, {}, []
     for system in advanced.get("diagnosticSystems") or []:
         label = system.get("systemLabel") or system.get("systemName") or "UNKNOWN"
         systems[label] = system.get("systemStatus")
+        subsystems, has_codes = [], False
         for sub in system.get("subSystems") or []:
             codes = [str(code.get("dtcCode") or code.get("code") or code) if isinstance(code, dict)
                      else str(code) for code in sub.get("dtcList") or []]
             status = str(sub.get("subSystemStatus") or "")
+            has_codes = has_codes or bool(codes)
+            subsystems.append({"subsistema": sub.get("subSystemLabel"), "estado": status,
+                               "color": sub.get("subSystemStatusColor"), "codigos": codes})
             if codes or status.upper().replace("_", " ") != "NO ACTION REQUIRED":
                 problems.append({"sistema": label, "subsistema": sub.get("subSystemLabel"),
                                  "estado": status, "codigos": codes})
+        system_status = str(system.get("systemStatus") or "")
+        color = system.get("systemStatusColor")
+        detail[label] = {
+            "estado": system_status, "color": color, "subsistemas": subsystems,
+            "has_problem": has_codes or system_status.upper().replace("_", " ") != "NO ACTION REQUIRED"
+            or str(color or "").upper() not in ("", "GREEN")}
     status = str(advanced["advDiagnosticsStatus"])
     return {"status": status, "estado": _ADVANCED_STATUS.get(status.upper(), status),
             "color": advanced.get("advDiagnosticsStatusColor"),
             "recommended_action": advanced.get("recommendedAction") or None,
-            "systems": systems, "problems": problems, "updated_at": advanced.get("cts"),
+            "systems": systems, "systems_detail": detail, "problems": problems, "updated_at": advanced.get("cts"),
             "has_problem": bool(problems) or str(advanced.get("advDiagnosticsStatusColor") or "").upper()
             not in ("", "GREEN")}
 

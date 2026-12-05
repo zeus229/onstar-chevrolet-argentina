@@ -100,3 +100,42 @@ class TireTests(unittest.TestCase):
     def test_four_distinct_tires(self):
         sensor = load_platform('sensor')
         self.assertEqual(len({description[0] for description in sensor.TIRE_SENSORS}), 4)
+
+
+class SystemProblemTests(unittest.TestCase):
+    LABELS = ('ENGINE_AND_TRANSMISSION_SYSTEM', 'ANTILOCK_BRAKING_SYSTEM',
+              'STABILITRAK_STABILITY_CONTROL_SYSTEM', 'AIRBAG_SYSTEM', 'EMISSIONS_SYSTEM', 'ONSTAR_SYSTEM')
+
+    def entities(self, advanced):
+        binary = load_platform('binary_sensor')
+        state = {'vin': 'test-vin', 'vehicle': {}, 'coordinator': types.SimpleNamespace(
+            data={'readings': {}, 'advanced': advanced})}
+        return [binary.SystemProblem(state, *system) for system in binary.SYSTEMS], binary
+
+    def test_six_systems_with_unique_ids(self):
+        entities, binary = self.entities(None)
+        self.assertEqual([system[0] for system in binary.SYSTEMS], list(self.LABELS))
+        self.assertEqual(len({entity._attr_unique_id for entity in entities}), 6)
+
+    def test_unknown_when_vehicle_omits_diagnostics_or_the_system(self):
+        for advanced in (None, client.advanced_status(health())):
+            entities, _ = self.entities(advanced)
+            missing = [entity for entity in entities if entity.label not in (advanced or {}).get('systems_detail', {})]
+            for entity in missing:
+                self.assertIsNone(entity.is_on)
+                self.assertEqual(entity.extra_state_attributes, {})
+
+    def test_only_the_affected_system_turns_on(self):
+        entities, _ = self.entities(client.advanced_status(health(dtc=['P0300'])))
+        states = {entity.label: entity.is_on for entity in entities}
+        self.assertTrue(states['ENGINE_AND_TRANSMISSION_SYSTEM'])
+        self.assertFalse(states['AIRBAG_SYSTEM'])
+        engine = next(entity for entity in entities if entity.label == 'ENGINE_AND_TRANSMISSION_SYSTEM')
+        self.assertEqual(engine.extra_state_attributes['subsistemas'][0]['codigos'], ['P0300'])
+
+    def test_non_green_system_without_codes_is_a_problem(self):
+        advanced = health()
+        advanced['advDiagnostics']['diagnosticSystems'][1]['systemStatusColor'] = 'YELLOW'
+        result = client.advanced_status(advanced)
+        self.assertTrue(result['systems_detail']['AIRBAG_SYSTEM']['has_problem'])
+        self.assertFalse(result['systems_detail']['ENGINE_AND_TRANSMISSION_SYSTEM']['has_problem'])
