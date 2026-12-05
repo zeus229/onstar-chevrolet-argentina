@@ -5,6 +5,12 @@ from homeassistant.components.button import ButtonEntity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.exceptions import HomeAssistantError
 
+try:
+    from homeassistant.const import EntityCategory
+    DIAGNOSTIC = EntityCategory.DIAGNOSTIC
+except ImportError:  # unit tests run without Home Assistant installed
+    DIAGNOSTIC = "diagnostic"
+
 from . import DOMAIN
 from .client import OnStarAuthError, OnStarError
 
@@ -103,7 +109,7 @@ class OnStarDumpButton(ButtonEntity):
     _attr_name = "Volcar diagnóstico"
     _attr_has_entity_name = True
     _attr_icon = "mdi:file-search"
-    _attr_entity_category = "diagnostic"
+    _attr_entity_category = DIAGNOSTIC
     _attr_entity_registry_enabled_default = False
 
     def __init__(self, state):
