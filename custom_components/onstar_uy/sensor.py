@@ -36,10 +36,19 @@ SENSORS = (
     ("REAR_CLOSURE_LOCK_STATUS", "Bloqueo del cierre trasero (experimental)", None, "mdi:lock-question", None, True),
 )
 
+# Real per-tire pressure reported by the vehicle (not the placard reference).
+TIRE_SENSORS = (
+    ("LEFT_FRONT_TIRE_PRESSURE", "Presión neumático delantero izquierdo", "kPa", "mdi:car-tire-alert", 0, False),
+    ("RIGHT_FRONT_TIRE_PRESSURE", "Presión neumático delantero derecho", "kPa", "mdi:car-tire-alert", 0, False),
+    ("LEFT_REAR_TIRE_PRESSURE", "Presión neumático trasero izquierdo", "kPa", "mdi:car-tire-alert", 0, False),
+    ("RIGHT_REAR_TIRE_PRESSURE", "Presión neumático trasero derecho", "kPa", "mdi:car-tire-alert", 0, False),
+)
+
 
 async def async_setup_entry(hass, entry, async_add_entities):
     state = hass.data[DOMAIN][entry.entry_id]
     async_add_entities([OnStarSensor(state, *description) for description in SENSORS]
+                       + [OnStarTireSensor(state, *description) for description in TIRE_SENSORS]
                        + [OnStarOilChangeDate(state), OnStarAdvancedDiagnostics(state)])
 
 
@@ -138,3 +147,16 @@ class OnStarAdvancedDiagnostics(CoordinatorEntity, SensorEntity):
                 "accion_recomendada": advanced["recommended_action"],
                 "sistemas": advanced["systems"], "problemas": advanced["problems"],
                 "actualizado_por_vehiculo": advanced["updated_at"]}
+
+
+class OnStarTireSensor(OnStarSensor):
+    """Tire pressure as last reported by the vehicle; the time is its report, not a live read."""
+    _attr_device_class = SensorDeviceClass.PRESSURE if SensorDeviceClass else "pressure"
+    _attr_suggested_unit_of_measurement = "psi"
+
+    @property
+    def extra_state_attributes(self):
+        attributes = dict(super().extra_state_attributes)
+        status = self.coordinator.data["readings"].get(self.key + "_STATUS", {}).get("value")
+        attributes["estado_tpms"] = status if str(status).strip().upper() not in ("", "NONE", "N/A") else None
+        return attributes

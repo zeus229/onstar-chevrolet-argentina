@@ -72,3 +72,31 @@ class AdvancedTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class TireTests(unittest.TestCase):
+    def state(self, readings):
+        return {'vin': 'test-vin', 'vehicle': {'model': 'm'},
+                'coordinator': types.SimpleNamespace(data={'readings': readings})}
+
+    def test_tire_pressure_values_unit_and_status(self):
+        sensor = load_platform('sensor')
+        readings = {
+            'LEFT_FRONT_TIRE_PRESSURE': {'value': '240.0', 'unit': 'kPa', 'updated_at': '2026-12-05T22:07:24Z'},
+            'LEFT_FRONT_TIRE_PRESSURE_STATUS': {'value': 'TPM_STATUS_NOMINAL', 'unit': 'N/A'}}
+        tire = sensor.OnStarTireSensor(self.state(readings), *sensor.TIRE_SENSORS[0])
+        self.assertEqual(tire.native_value, 240.0)
+        self.assertEqual(tire.extra_state_attributes['estado_tpms'], 'TPM_STATUS_NOMINAL')
+        self.assertEqual(tire.extra_state_attributes['actualizado_por_vehiculo'], '2026-12-05T22:07:24Z')
+
+    def test_missing_wrong_unit_or_garbage_is_unknown(self):
+        sensor = load_platform('sensor')
+        for readings in ({}, {'LEFT_FRONT_TIRE_PRESSURE': {'value': '35', 'unit': 'PSI'}},
+                         {'LEFT_FRONT_TIRE_PRESSURE': {'value': 'N/A', 'unit': 'kPa'}}):
+            tire = sensor.OnStarTireSensor(self.state(readings), *sensor.TIRE_SENSORS[0])
+            self.assertIsNone(tire.native_value)
+            self.assertIsNone(tire.extra_state_attributes['estado_tpms'])
+
+    def test_four_distinct_tires(self):
+        sensor = load_platform('sensor')
+        self.assertEqual(len({description[0] for description in sensor.TIRE_SENSORS}), 4)
