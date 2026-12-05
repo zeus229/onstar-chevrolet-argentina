@@ -1,7 +1,15 @@
-"""Refresh data and send the six observed vehicle controls."""
+"""Refresh data, send the six observed vehicle controls and dump diagnostics."""
+import json
+
 from homeassistant.components.button import ButtonEntity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.exceptions import HomeAssistantError
+
+try:
+    from homeassistant.const import EntityCategory
+    DIAGNOSTIC = EntityCategory.DIAGNOSTIC
+except ImportError:  # unit tests run without Home Assistant installed
+    DIAGNOSTIC = "diagnostic"
 
 from . import DOMAIN
 from .client import OnStarAuthError, OnStarError
@@ -18,7 +26,7 @@ CONTROL_BUTTONS = (
 
 async def async_setup_entry(hass, entry, async_add_entities):
     state = hass.data[DOMAIN][entry.entry_id]
-    async_add_entities([OnStarRefreshButton(state)] + [
+    async_add_entities([OnStarRefreshButton(state), OnStarDumpButton(state)] + [
         OnStarControlButton(state, *control) for control in CONTROL_BUTTONS])
 
 
@@ -91,3 +99,52 @@ class OnStarRefreshButton(CoordinatorEntity, ButtonEntity):
     @property
     def extra_state_attributes(self):
         return self.coordinator.data.get("refresh", {})
+
+
+DUMP_FILENAME = "onstar_uy_dump.json"
+
+
+class OnStarDumpButton(ButtonEntity):
+    """Read-only: save what the server returns for this vehicle (redacted)."""
+    _attr_name = "Volcar diagnóstico"
+    _attr_has_entity_name = True
+    _attr_icon = "mdi:file-search"
+    _attr_entity_category = DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
+
+    def __init__(self, state):
+        self._client = state["client"]
+        self._entry = state["entry"]
+        self._vin = state["vin"]
+        self._attr_unique_id = self._vin + "_dump_diagnostics"
+        self._attr_device_info = {"identifiers": {(DOMAIN, self._vin)}}
+        self._result = {"resultado": "SIN_EJECUTAR"}
+
+    async def async_press(self):
+        path = self.hass.config.path(DUMP_FILENAME)
+        try:
+            dump = await self.hass.async_add_executor_job(self._client.dump_diagnostics, self._vin)
+        except OnStarAuthError as error:
+            self._entry.async_start_reauth(self.hass)
+            raise HomeAssistantError("Ingresá nuevamente la contraseña de OnStar") from error
+        except OnStarError as error:
+            self._result = {"resultado": "ERROR"}
+            self.async_write_ha_state()
+            raise HomeAssistantError(str(error)) from error
+
+        def write():
+            with open(path, "w", encoding="utf-8") as handle:
+                json.dump(dump, handle, ensure_ascii=False, indent=2)
+        await self.hass.async_add_executor_job(write)
+        probes = dump.get("probes", {})
+        self._result = {
+            "resultado": "INTERRUMPIDO" if dump.get("interrumpido") else "OK",
+            "archivo": DUMP_FILENAME,
+            "campos_con_datos": sorted(n for n, p in probes.items() if p.get("estado") == "CON_DATOS"),
+            "campos_rechazados": sum(p.get("estado") == "RECHAZADO" for p in probes.values()),
+        }
+        self.async_write_ha_state()
+
+    @property
+    def extra_state_attributes(self):
+        return self._result
