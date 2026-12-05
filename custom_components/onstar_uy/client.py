@@ -77,6 +77,34 @@ def health_readings(health: dict) -> dict:
     return readings
 
 
+# Campos candidatos para el volcado de diagnóstico. Son nombres conocidos de otras
+# bibliotecas de OnStar y NO están verificados para el servidor de Uruguay: el volcado
+# existe justamente para descubrir cuáles devuelve el vehículo.
+PROBE_FIELDS = (
+    "TIRE_PRESSURE_LF", "TIRE_PRESSURE_RF", "TIRE_PRESSURE_LR", "TIRE_PRESSURE_RR",
+    "TIRE_PRESSURE_LF_IN_PSI", "TIRE_PRESSURE_RF_IN_PSI",
+    "TIRE_PRESSURE_LR_IN_PSI", "TIRE_PRESSURE_RR_IN_PSI",
+    "TIRE_PRESSURE_PLACARD_FRONT", "TIRE_PRESSURE_PLACARD_REAR",
+    "WINDOW_POSITION_STATUS", "IGNITION_STATE", "ENGINE_RPM",
+    "AMBIENT_AIR_TEMPERATURE", "HOOD_OPEN_STATUS", "TRUNK_OPEN_STATUS",
+)
+_HIDDEN_KEYS = frozenset((
+    "vin", "lat", "lng", "long", "latitude", "longitude", "location", "position", "email",
+    "username", "user", "token", "access_token", "password", "client_secret", "device_id", "deviceid"))
+
+
+def redact(value, vin):
+    """Return a copy without VIN, coordinates, account or device identifiers."""
+    if isinstance(value, dict):
+        return {key: "<oculto>" if str(key).lower() in _HIDDEN_KEYS
+                else redact(item, vin) for key, item in value.items()}
+    if isinstance(value, list):
+        return [redact(item, vin) for item in value]
+    if isinstance(value, str) and vin and vin in value:
+        return value.replace(vin, "<VIN>")
+    return value
+
+
 class OnStarClient:
     """Blocking regional client: call through HA's executor."""
 
@@ -239,6 +267,38 @@ class OnStarClient:
                        "updated_at": value.get("cts")}
                 for name, value in diagnostics.items()
                 if name in fields and isinstance(value, dict) and value.get("value") is not None}
+
+    def dump_diagnostics(self, vin: str, pause: float = 1.0) -> dict:
+        """Read-only dump of what this server returns, with identifiers redacted.
+
+        Sends no vehicle command. Candidate fields are queried one by one because an
+        unknown field makes the whole GraphQL query fail.
+        """
+        dump = {"health": self.health(vin), "probes": {}}
+        for index, name in enumerate(PROBE_FIELDS):
+            if index:
+                time.sleep(pause)
+            query = ("query { vehicle(auth: AUTHZ, region: SA, vin: " + json.dumps(vin) +
+                     ") { vehicleStatus { diagnostics { " + name + " { value uom cts } } } } }")
+            try:
+                answer = self._json_request("/veh/datadelivery/digitaltwin/gql/v1/graphql", "POST",
+                                            json.dumps({"query": query}).encode())
+            except OnStarAuthError:
+                raise
+            except OnStarError as error:
+                dump["probes"][name] = {"estado": "ERROR_HTTP", "detalle": str(error)}
+                dump["interrumpido"] = True
+                break
+            vehicle = (answer.get("data") or {}).get("vehicle") or {}
+            value = ((vehicle.get("vehicleStatus") or {}).get("diagnostics") or {}).get(name)
+            if answer.get("errors"):
+                dump["probes"][name] = {"estado": "RECHAZADO"}
+            elif isinstance(value, dict) and value.get("value") is not None:
+                dump["probes"][name] = {"estado": "CON_DATOS", "valor": value.get("value"),
+                                        "unidad": value.get("uom"), "fecha": value.get("cts")}
+            else:
+                dump["probes"][name] = {"estado": "SIN_DATOS"}
+        return redact(dump, vin)
 
     def location(self, vin: str) -> dict:
         """Read cached position without requesting an SMS refresh."""
