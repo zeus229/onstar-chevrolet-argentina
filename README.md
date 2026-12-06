@@ -1,3 +1,62 @@
+# OnStar Chevrolet Uruguay — versión de Diego (`v0.8.3-diego.1`)
+
+> **Esto es un fork** de [`dgg006/onstar-chevrolet-uruguay`](https://github.com/dgg006/onstar-chevrolet-uruguay) (v0.8.3), con sensores agregados y tests. El código base y casi toda la documentación de más abajo son del autor original. **No es oficial de GM, Chevrolet ni OnStar.** Cuando el autor incorpore estos cambios (o los que le propuse en su [issue #3](https://github.com/dgg006/onstar-chevrolet-uruguay/issues/3)), conviene volver a la versión original.
+
+## Qué agrega este fork
+
+Todo lo de la versión original más lo siguiente. Los nombres de entidad dependen del nombre que le pongas a la integración (acá se muestran como los ve HA por defecto).
+
+| Entidad | Tipo | Qué muestra |
+|---|---|---|
+| Presión neumático delantero izquierdo / delantero derecho / trasero izquierdo / trasero derecho | `sensor` (presión) | **Presión medida** de cada rueda. Se guarda en kPa y HA la muestra en PSI. |
+| Último cambio de aceite | `sensor` (fecha) | Fecha informada por el auto. |
+| Diagnóstico del vehículo | `sensor` | Resumen del diagnóstico avanzado (por ejemplo "Sin acción requerida"). Los atributos traen el detalle por sistema y subsistema con sus códigos de falla. |
+| Problema de diagnóstico | `binary_sensor` (problema) | Se enciende si cualquier sistema reporta una falla. |
+| Problema de motor y transmisión / ABS / StabiliTrak / airbags / emisiones / sistema OnStar | 6 `binary_sensor` (problema) | Uno por sistema. Si el auto no manda ese sistema queda en `desconocido`, **no** en "sin problema". |
+| Volcar diagnóstico | `button` | Guarda en `/config/onstar_uy_dump.json` lo que el servidor devuelve para tu auto, **sin VIN ni coordenadas**. Solo lectura. Viene **deshabilitado**: se activa a mano desde la entidad. Sirve para pedir soporte o ver qué datos entrega tu vehículo. |
+
+Notas:
+
+- La versión original aclara que los sensores de "presión recomendada" no son presión medida. Los sensores de neumáticos de este fork **sí** son medición real: el servidor de Uruguay entrega la presión de las 4 ruedas dentro de `healthstatus`, y la integración original la descartaba. En pruebas con un Onix, los valores coinciden con la app de myChevrolet con una diferencia de ±1 PSI. La fecha del dato es la del último refresco, no la de la medición.
+- El diagnóstico avanzado también viene de `healthstatus` (6 sistemas, 24 subsistemas).
+- No se agregaron ni se cambiaron los botones de bloqueo/desbloqueo, luces y bocina.
+- Se suman tests (`tests/test_advanced.py`, `tests/test_dump.py` y uno de runtime de HA) que corren en GitHub Actions, no en tu equipo.
+
+## Instalación (HACS, repositorio personalizado)
+
+Requisitos: Home Assistant 2026.10.0 o posterior, HACS instalado, cuenta de **myChevrolet** con el auto asociado y plan OnStar activo. Probado con el servidor de **Uruguay**; en otros países puede no funcionar.
+
+1. Abrir **HACS** → menú ⋮ (arriba a la derecha) → **Repositorios personalizados**.
+2. Pegar `https://github.com/dcupaiolo/onstar-chevrolet-uruguay`, elegir categoría **Integración** y agregar.
+3. Buscar **OnStar Chevrolet Uruguay** en HACS, abrirlo y en **Descargar** elegir la versión **`v0.8.3-diego.1`** (no la rama `main`, que es idéntica al original y no tiene los sensores nuevos).
+4. **Reiniciar Home Assistant**.
+5. **Ajustes → Dispositivos y servicios → Agregar integración → OnStar Chevrolet Uruguay**. Ingresar el correo y la contraseña de myChevrolet. Si hay un solo vehículo, se selecciona solo.
+6. Verificar en el dispositivo que aparezcan los sensores de neumáticos y los de diagnóstico. Pulsar **Actualizar datos** una vez para forzar la primera lectura.
+
+Si ya tenés instalada la versión original, se actualiza sobre la misma integración (mismo dominio `onstar_uy`): no hace falta borrar la configuración.
+
+### Instalación manual (sin HACS)
+
+Copiar la carpeta `custom_components/onstar_uy` de este repositorio (rama `release/diego`) a la carpeta `custom_components` de Home Assistant y reiniciar.
+
+## Recomendaciones de uso
+
+- **Cuidar la batería de 12 V.** El auto entra en hibernación después de unas 4 o 5 solicitudes seguidas con el motor apagado. Conviene **desactivar la solicitud automática de datos** (Reconfigurar) y actualizar por eventos, por ejemplo con una automatización que dispare el botón **Actualizar datos** al conectar y desconectar Android Auto o Bluetooth del auto. En la desconexión, esperar unos 45 s antes de pedir la actualización.
+- No bajar el intervalo de consulta de 30 minutos: por debajo, el servidor puede responder HTTP 429.
+- Después de actualizar a mano o desde HACS, revisar que las entidades nuevas sigan existiendo: una actualización de HACS desde el repositorio original **pisa** estos cambios.
+
+## Qué NO incluye este repositorio
+
+Los sensores de plantilla, la tarjeta del auto en el dashboard y las automatizaciones propias de Diego (consumo y repostaje con Drivvo, saldo de combustible, estacionamiento) viven en su configuración de HA y no forman parte de la integración.
+
+## Cambios respecto del original
+
+Siete commits sobre `v0.8.3` de `dgg006/onstar-chevrolet-uruguay`: botón de volcado de diagnóstico, diagnóstico avanzado (sensor general y problema general), fecha del último cambio de aceite, presión por rueda y un binary sensor de problema por sistema; más los tests correspondientes. La comparación completa está en [`main...release/diego`](https://github.com/dcupaiolo/onstar-chevrolet-uruguay/compare/main...release/diego).
+
+Este fork se preparó con asistencia de IA (Claude) y fue revisado por su autor.
+
+---
+
 # OnStar Chevrolet Uruguay
 
 <img src="https://raw.githubusercontent.com/dgg006/onstar-chevrolet-uruguay/main/custom_components/onstar_uy/brand/icon.png" alt="Icono de OnStar Chevrolet Uruguay" width="96" height="96">

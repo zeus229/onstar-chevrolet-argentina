@@ -1,5 +1,13 @@
 # Cambios
 
+## 0.8.3-diego.1 (fork de dcupaiolo)
+
+- Presión medida por rueda (4 sensores, kPa; HA los muestra en PSI).
+- Diagnóstico avanzado: sensor general, binary sensor de problema general y uno por sistema (6).
+- Sensor con la fecha del último cambio de aceite.
+- Botón de solo lectura "Volcar diagnóstico" (deshabilitado por defecto).
+- Tests nuevos para lo anterior.
+
 ## 0.8.3
 
 - Los botones solicitan reautenticación si el inicio de sesión es rechazado, sin repetir comandos.
