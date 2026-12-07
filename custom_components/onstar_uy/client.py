@@ -29,6 +29,18 @@ CONTROLS = {
 }
 
 
+# Process-wide: entry unload/setup replaces clients, but cannot stop HTTP workers.
+# Keep VIN locks for the process lifetime; removing one during reload would let a
+# replacement client submit while the old worker is still submitting or polling.
+_ENGINE_LOCKS: dict[str, threading.Lock] = {}
+_ENGINE_LOCKS_GUARD = threading.Lock()
+
+
+def _engine_lock_for(vin: str):
+    with _ENGINE_LOCKS_GUARD:
+        return _ENGINE_LOCKS.setdefault(vin, threading.Lock())
+
+
 class OnStarError(Exception):
     """A safe error message without account identifiers or response bodies."""
 
@@ -163,7 +175,6 @@ class OnStarClient:
         self._expires = 0.0
         self._last_refresh = float("-inf")
         self._refresh_result = None
-        self._engine_lock = threading.Lock()
 
     def _request(self, path: str, data: bytes | None = None,
                  token: str | None = None, method: str | None = None) -> tuple[int, str]:
@@ -254,7 +265,12 @@ class OnStarClient:
             return self._control(vin, action, timeout, interval)
         if engine_start_enabled is not True:
             raise OnStarError("Piloto de arranque remoto deshabilitado")
-        if not self._engine_lock.acquire(blocking=False):
+        if not isinstance(vin, str) or not vin:
+            raise OnStarError("Control o vehículo inválido")
+        # Acquired by the synchronous worker before any login/HTTP. A cancelled
+        # asyncio waiter or entry reload cannot release this worker's VIN lock.
+        engine_lock = _engine_lock_for(vin)
+        if not engine_lock.acquire(blocking=False):
             raise OnStarError("Ya hay un control de motor en curso")
         try:
             if not math.isfinite(timeout) or timeout < 0 or not math.isfinite(interval) or interval <= 0:
@@ -267,7 +283,7 @@ class OnStarClient:
             # Never expose a transport exception, response body, VIN or request ID.
             raise OnStarError("Orden no confirmada; pudo ejecutarse y no se repitió") from None
         finally:
-            self._engine_lock.release()
+            engine_lock.release()
 
     def _control(self, vin: str, action: str, timeout: float, interval: float) -> str:
         """Send one physical command, without retrying an uncertain submission.

@@ -1,5 +1,10 @@
 # Cambios
 
+## Sin publicar — piloto de arranque remoto no validado
+
+- La exclusión de arranque/cancelación es compartida por VIN entre clientes y entradas durante la vida del proceso. Recargar la entrada o cancelar la espera no libera una orden cuyo hilo sigue enviando o consultando el resultado; otros VIN permanecen independientes.
+- Regresión offline con unload/setup, transporte falso y cancelación de la espera/future durante POST y consulta de historial. No valida el proveedor ni el estado físico del motor; no persiste exclusión entre reinicios del proceso.
+
 ## 0.8.3-diego.1 (fork de dcupaiolo)
 
 - Presión medida por rueda (4 sensores, kPa; HA los muestra en PSI).
