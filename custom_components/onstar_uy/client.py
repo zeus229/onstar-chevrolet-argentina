@@ -8,6 +8,7 @@ import hmac
 import json
 import math
 import time
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -22,6 +23,9 @@ CONTROLS = {
     "honk": ("alert", {"action": ["Honk"], "override": ["DoorOpen", "IgnitionOn"], "delay": 0, "duration": 1}),
     "cancel_flash": ("cancelAlert", None),
     "cancel_honk": ("cancelAlert", None),
+    # Experimental regional v3 compatibility; never fall back or resend.
+    "start_engine": ("start", None),
+    "cancel_engine_start": ("cancelStart", None),
 }
 
 
@@ -159,6 +163,7 @@ class OnStarClient:
         self._expires = 0.0
         self._last_refresh = float("-inf")
         self._refresh_result = None
+        self._engine_lock = threading.Lock()
 
     def _request(self, path: str, data: bytes | None = None,
                  token: str | None = None, method: str | None = None) -> tuple[int, str]:
@@ -242,7 +247,29 @@ class OnStarClient:
         vehicles = self.get("/api/v1/account/vehicles").get("vehicles", {}).get("vehicle", [])
         return [vehicles] if isinstance(vehicles, dict) else vehicles
 
-    def control(self, vin: str, action: str, timeout: float = 180, interval: float = 5) -> str:
+    def control(self, vin: str, action: str, timeout: float = 180, interval: float = 5,
+                *, engine_start_enabled: bool = False) -> str:
+        """Experimental start/cancel is opt-in; provider success is not engine telemetry."""
+        if action not in {"start_engine", "cancel_engine_start"}:
+            return self._control(vin, action, timeout, interval)
+        if engine_start_enabled is not True:
+            raise OnStarError("Piloto de arranque remoto deshabilitado")
+        if not self._engine_lock.acquire(blocking=False):
+            raise OnStarError("Ya hay un control de motor en curso")
+        try:
+            if not math.isfinite(timeout) or timeout < 0 or not math.isfinite(interval) or interval <= 0:
+                raise ValueError()
+            self._control(vin, action, timeout, interval)
+            return "PROVEEDOR_CONFIRMADO_MOTOR_NO_VERIFICADO"
+        except OnStarAuthError:
+            raise OnStarAuthError("Autenticación requerida; no se repitió la orden") from None
+        except Exception:
+            # Never expose a transport exception, response body, VIN or request ID.
+            raise OnStarError("Orden no confirmada; pudo ejecutarse y no se repitió") from None
+        finally:
+            self._engine_lock.release()
+
+    def _control(self, vin: str, action: str, timeout: float, interval: float) -> str:
         """Send one physical command, without retrying an uncertain submission.
 
         Cancellation aliases use the same observed cancelAlert route. Command
@@ -257,6 +284,9 @@ class OnStarClient:
         path = "/veh/cmd/v3/" + command + "/" + urllib.parse.quote(vin, safe="")
         data = json.dumps(payload).encode() if payload is not None else b""
         status, body = self._request(path, data=data, token=token, method="POST")
+        if status in (401, 403):
+            self._token = None
+            raise OnStarAuthError("Autenticación requerida; no se repitió la orden")
         if status not in (200, 202):
             raise OnStarError(f"OnStar rechazó el control (HTTP {status})")
         try:
@@ -270,6 +300,9 @@ class OnStarClient:
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             status, body = self._request(path, token=token)
+            if status in (401, 403):
+                self._token = None
+                raise OnStarAuthError("Autenticación requerida; no se repitió la orden")
             if status != 200:
                 raise OnStarError(f"No se pudo confirmar el control (HTTP {status}); no se repitió")
             try:

@@ -1,4 +1,6 @@
-"""Refresh data, send the six observed vehicle controls and dump diagnostics."""
+"""Refresh, observed controls and opt-in unverified engine pilot."""
+import asyncio
+from functools import partial
 import json
 
 from homeassistant.components.button import ButtonEntity
@@ -14,6 +16,10 @@ except ImportError:  # unit tests run without Home Assistant installed
 from . import DOMAIN
 from .client import OnStarAuthError, OnStarError
 
+REMOTE_START_OPTION = "remote_start_pilot"
+REMOTE_START_ACK = "ACEPTO PILOTO NO VALIDADO"
+ENGINE_ACTIONS = {"start_engine", "cancel_engine_start"}
+
 CONTROL_BUTTONS = (
     ("lock", "Bloquear puertas", "mdi:lock"),
     ("unlock", "Desbloquear puertas", "mdi:lock-open"),
@@ -21,6 +27,8 @@ CONTROL_BUTTONS = (
     ("cancel_flash", "Apagar destellos", "mdi:car-light-dimmed"),
     ("honk", "Activar bocina", "mdi:bullhorn"),
     ("cancel_honk", "Apagar bocina", "mdi:bullhorn-outline"),
+    ("start_engine", "Arranque remoto (experimental)", "mdi:engine"),
+    ("cancel_engine_start", "Cancelar arranque remoto (experimental)", "mdi:engine-off"),
 )
 
 
@@ -39,6 +47,8 @@ class OnStarControlButton(ButtonEntity):
         self._entry = state["entry"]
         self._vin = state["vin"]
         self._action = action
+        if action in ENGINE_ACTIONS:
+            self._attr_entity_registry_enabled_default = False
         self._control_lock = state["control_lock"]
         self._attr_name = name
         self._attr_icon = icon
@@ -46,8 +56,57 @@ class OnStarControlButton(ButtonEntity):
         self._attr_device_info = {"identifiers": {(DOMAIN, self._vin)}}
         self._result = "SIN_EJECUTAR"
 
+    def _pilot_enabled(self):
+        data = getattr(self._entry, "data", {})
+        return (data.get(REMOTE_START_OPTION) is True
+                and data.get("remote_start_pilot_ack") == REMOTE_START_ACK)
+
+    @property
+    def available(self):
+        return self._action not in ENGINE_ACTIONS or self._pilot_enabled()
+
+    async def _engine_command(self):
+        """Own the lock until the executor really finishes, not until the caller cancels."""
+        try:
+            command = partial(self._client.control, self._vin, self._action,
+                              engine_start_enabled=True)
+            result = await self.hass.async_add_executor_job(command)
+            if result != "PROVEEDOR_CONFIRMADO_MOTOR_NO_VERIFICADO":
+                raise OnStarError("Confirmación de proveedor inválida")
+            self._result = result
+        except OnStarAuthError:
+            self._result = "AUTENTICACION_REQUERIDA"
+            self._entry.async_start_reauth(self.hass)
+            raise HomeAssistantError("Ingresá nuevamente la contraseña de OnStar; no se repitió la orden") from None
+        except Exception:
+            self._result = "NO_CONFIRMADO"
+            raise HomeAssistantError("No se pudo confirmar la orden; pudo ejecutarse y no se repitió") from None
+        finally:
+            self._control_lock.release()
+            self.async_write_ha_state()
+
     async def async_press(self):
-        # Stops remain usable while a previous command awaits confirmation.
+        if self._action in ENGINE_ACTIONS:
+            if not self._pilot_enabled():
+                raise HomeAssistantError("Piloto de arranque remoto deshabilitado en esta entrada")
+            if self._control_lock.locked():
+                raise HomeAssistantError("Ya hay un control en curso; esperá su resultado")
+            await self._control_lock.acquire()
+            self._result = "EN_CURSO_MOTOR_NO_VERIFICADO"
+            self.async_write_ha_state()
+            task = asyncio.create_task(self._engine_command())
+            # Retrieve late exceptions when the service caller has gone away.
+            self._engine_task = task
+            task.add_done_callback(lambda done: None if done.cancelled() else done.exception())
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                if not task.done():
+                    self._result = "ESPERA_CANCELADA_ORDEN_EN_CURSO"
+                    self.async_write_ha_state()
+                raise
+            return
+        # Non-engine stops retain their existing independent behavior.
         stop = self._action.startswith("cancel_")
         if not stop and self._control_lock.locked():
             raise HomeAssistantError("Ya hay un control en curso; esperá su resultado")

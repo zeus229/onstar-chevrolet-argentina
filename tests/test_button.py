@@ -3,6 +3,7 @@ import importlib.util
 import asyncio
 from pathlib import Path
 import sys
+import threading
 import types
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
@@ -71,3 +72,95 @@ class ButtonTests(unittest.IsolatedAsyncioTestCase):
                     await stop.async_press()
                 stop.hass.async_add_executor_job.assert_awaited_once()
                 self.assertEqual(state['entry'].async_start_reauth.called, reauth)
+
+            start = module.OnStarControlButton(state, 'start_engine', 'Arranque', '')
+            cancel = module.OnStarControlButton(state, 'cancel_engine_start', 'Cancelar', '')
+            enabled = {'remote_start_pilot': True,
+                       'remote_start_pilot_ack': 'ACEPTO PILOTO NO VALIDADO'}
+            result = 'PROVEEDOR_CONFIRMADO_MOTOR_NO_VERIFICADO'
+            executor = AsyncMock(return_value=result)
+            for control in (start, cancel):
+                self.assertFalse(control._attr_entity_registry_enabled_default)
+                control.hass = types.SimpleNamespace(async_add_executor_job=executor)
+                control.async_write_ha_state = Mock()
+                # Persisted entity registry enablement cannot bypass entry opt-in.
+                control._attr_entity_registry_enabled_default = True
+                for data in ({}, {'remote_start_pilot': True},
+                             {'remote_start_pilot': 'true', 'remote_start_pilot_ack': enabled['remote_start_pilot_ack']},
+                             {'remote_start_pilot': False, 'remote_start_pilot_ack': enabled['remote_start_pilot_ack']}):
+                    state['entry'].data = data
+                    self.assertFalse(control.available)
+                    with self.assertRaisesRegex(RuntimeError, 'deshabilitado'):
+                        await control.async_press()
+            executor.assert_not_awaited()
+            state['entry'].data = enabled
+            entered, release = asyncio.Event(), asyncio.Event()
+
+            async def fake_executor(command):
+                self.assertTrue(command.keywords['engine_start_enabled'])
+                entered.set()
+                await release.wait()
+                return result
+
+            executor.side_effect = fake_executor
+            # Test both directions and cancel the service await, not the worker.
+            for active, other in ((start, cancel), (cancel, start)):
+                entered.clear()
+                release.clear()
+                pending = asyncio.create_task(active.async_press())
+                await asyncio.wait_for(entered.wait(), 1)
+                with self.assertRaisesRegex(RuntimeError, 'en curso'):
+                    await other.async_press()
+                pending.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await pending
+                self.assertTrue(lock.locked())
+                for control in (active, other):
+                    with self.assertRaisesRegex(RuntimeError, 'en curso'):
+                        await control.async_press()
+                release.set()
+                await asyncio.wait_for(active._engine_task, 1)
+                self.assertFalse(lock.locked())
+                self.assertEqual(active.extra_state_attributes['resultado_ultimo_comando'], result)
+            self.assertEqual(executor.await_count, 2)
+            for control in (start, cancel):
+                for error, expected in ((RuntimeError('secret-token'), 'NO_CONFIRMADO'),
+                                        (client_module.OnStarAuthError('secret-token'), 'AUTENTICACION_REQUERIDA')):
+                    control.hass.async_add_executor_job = AsyncMock(side_effect=error)
+                    state['entry'].async_start_reauth.reset_mock()
+                    with self.assertRaises(RuntimeError) as raised:
+                        await control.async_press()
+                    self.assertNotIn('secret-token', str(raised.exception))
+                    self.assertEqual(control.extra_state_attributes['resultado_ultimo_comando'], expected)
+                    self.assertEqual(state['entry'].async_start_reauth.called, expected == 'AUTENTICACION_REQUERIDA')
+                    self.assertFalse(lock.locked())
+
+            # Exercise a real executor thread with fake command transport.
+            thread_entered, thread_release = threading.Event(), threading.Event()
+            calls = []
+
+            def blocking_control(vin, action, **kwargs):
+                calls.append(action)
+                thread_entered.set()
+                if not thread_release.wait(2):
+                    raise AssertionError('Test worker did not release')
+                return result
+
+            state['client'].control = blocking_control
+            loop = asyncio.get_running_loop()
+            start.hass.async_add_executor_job = lambda command: loop.run_in_executor(None, command)
+            pending = asyncio.create_task(start.async_press())
+            try:
+                self.assertTrue(await asyncio.to_thread(thread_entered.wait, 1))
+                pending.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await pending
+                self.assertTrue(lock.locked())
+                for control in (start, cancel):
+                    with self.assertRaisesRegex(RuntimeError, 'en curso'):
+                        await control.async_press()
+                self.assertEqual(calls, ['start_engine'])
+            finally:
+                thread_release.set()
+                await asyncio.wait_for(start._engine_task, 1)
+            self.assertFalse(lock.locked())

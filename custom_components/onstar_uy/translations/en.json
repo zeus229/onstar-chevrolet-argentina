@@ -33,7 +33,9 @@
         "data": {
           "password": "New password",
           "scan_interval": "Polling interval (seconds)",
-          "auto_refresh": "Request fresh vehicle data automatically"
+          "auto_refresh": "Request fresh vehicle data automatically",
+          "remote_start_pilot": "Enable remote start pilot (unverified in Argentina)",
+          "remote_start_pilot_ack": "Type ACEPTO PILOTO NO VALIDADO to enable"
         },
         "sections": {
           "advanced": {
@@ -56,6 +58,7 @@
       }
     },
     "error": {
+      "pilot_ack_required": "To enable, type exactly ACEPTO PILOTO NO VALIDADO. Regional API compatibility and physical engine state are unverified.",
       "cannot_connect": "Cannot connect to OnStar. Check credentials and connectivity. Changes were not saved.",
       "select_vehicle": "Select a vehicle from this account.",
       "no_vehicles": "No available vehicles were returned.",

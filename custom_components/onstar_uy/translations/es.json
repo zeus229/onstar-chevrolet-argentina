@@ -33,7 +33,9 @@
         "data": {
           "password": "Nueva contraseña",
           "scan_interval": "Intervalo de consulta (segundos)",
-          "auto_refresh": "Solicitar datos nuevos automáticamente"
+          "auto_refresh": "Solicitar datos nuevos automáticamente",
+          "remote_start_pilot": "Habilitar piloto de arranque remoto (sin validar en Argentina)",
+          "remote_start_pilot_ack": "Escribí ACEPTO PILOTO NO VALIDADO para habilitarlo"
         },
         "sections": {
           "advanced": {
@@ -56,6 +58,7 @@
       }
     },
     "error": {
+      "pilot_ack_required": "Para habilitar el piloto, escribí exactamente ACEPTO PILOTO NO VALIDADO. No se verificó el contrato regional ni el estado físico del motor.",
       "cannot_connect": "No se pudo acceder a OnStar. Revisá las credenciales y la conexión. Los cambios no se guardaron.",
       "select_vehicle": "Elegí un vehículo de esta cuenta.",
       "no_vehicles": "La cuenta no devolvió vehículos disponibles.",
