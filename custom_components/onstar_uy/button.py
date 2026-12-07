@@ -80,7 +80,8 @@ class OnStarControlButton(ButtonEntity):
             raise HomeAssistantError("Ingresá nuevamente la contraseña de OnStar; no se repitió la orden") from None
         except Exception:
             self._result = "NO_CONFIRMADO"
-            raise HomeAssistantError("No se pudo confirmar la orden; pudo ejecutarse y no se repitió") from None
+            raise HomeAssistantError("No se pudo confirmar la orden; pudo ejecutarse y no se repitió. "
+                                     "Revisá el registro durable: un pendiente requiere reconciliación humana") from None
         finally:
             self._control_lock.release()
             self.async_write_ha_state()

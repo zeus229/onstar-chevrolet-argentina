@@ -2,6 +2,12 @@
 from __future__ import annotations
 
 import base64
+from contextlib import closing, contextmanager
+import fcntl
+import os
+from pathlib import Path
+import re
+import sqlite3
 from datetime import datetime, timezone
 import hashlib
 import hmac
@@ -47,6 +53,155 @@ class OnStarError(Exception):
 
 class OnStarAuthError(OnStarError):
     """The token endpoint rejected the stored credentials."""
+
+
+def canonical_vin(vin):
+    """A real VIN has 17 ASCII characters; reject ambiguous/non-VIN aliases."""
+    if not isinstance(vin, str):
+        raise OnStarError("VIN inválido")
+    value = vin.strip().upper()
+    if not re.fullmatch(r"[A-HJ-NPR-Z0-9]{17}", value, flags=re.ASCII):
+        raise OnStarError("VIN inválido")
+    return value
+
+
+class EngineJournal:
+    """Local safety ledger, shared by ALL accounts. Never automatically provision/reset.
+
+    SQLite FULL commits and a fresh read precede POST. A pending row blocks until
+    verified provider SUCCESS or explicit human reconciliation; rows are retained.
+    Advisory file locks cover worker lifetime and human reconciliation across processes.
+    """
+
+    def __init__(self, path):
+        self.path = Path(path)
+
+    @classmethod
+    def initialize(cls, path):
+        """Explicit offline provisioning only; an existing ledger is never replaced."""
+        path = Path(path)
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        os.close(fd)
+        with closing(sqlite3.connect(path)) as db:
+            db.executescript("""
+                PRAGMA synchronous=FULL;
+                CREATE TABLE attempts (
+                    attempt TEXT PRIMARY KEY NOT NULL,
+                    vin TEXT NOT NULL, action TEXT NOT NULL,
+                    request_id TEXT,
+                    resolved INTEGER NOT NULL DEFAULT 0 CHECK(resolved IN (0,1,2))
+                );
+                CREATE UNIQUE INDEX pending_vin ON attempts(vin) WHERE resolved=0;
+                PRAGMA user_version=1;
+            """)
+        fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        return cls(path)
+
+    @contextmanager
+    def _db(self):
+        db = None
+        try:
+            # mode=rw: missing storage is an error, never a new empty ledger.
+            db = sqlite3.connect(self.path.resolve().as_uri() + "?mode=rw", uri=True, timeout=0)
+            db.execute("PRAGMA synchronous=FULL")
+            if (db.execute("PRAGMA user_version").fetchone() != (1,)
+                    or db.execute("PRAGMA quick_check").fetchall() != [("ok",)]):
+                raise ValueError()
+            db.execute("BEGIN IMMEDIATE")
+            rows = db.execute("SELECT attempt, vin, action, request_id, resolved FROM attempts").fetchall()
+            for attempt, vin, action, request_id, resolved in rows:
+                if (not isinstance(attempt, str) or not attempt
+                        or canonical_vin(vin) != vin
+                        or action not in {"start_engine", "cancel_engine_start"}
+                        or (request_id is not None and (not isinstance(request_id, str) or not request_id))
+                        or resolved not in (0, 1, 2)
+                        or (resolved == 2 and request_id is None)):
+                    raise ValueError()
+            # Validate the critical uniqueness even if an index was damaged/removed.
+            pending = [row[1] for row in rows if row[4] == 0]
+            if len(pending) != len(set(pending)):
+                raise ValueError()
+            yield db
+            db.commit()
+        except Exception:
+            if db is not None:
+                db.rollback()
+            raise OnStarError("Registro durable inaccesible o inválido; motor bloqueado") from None
+        finally:
+            if db is not None:
+                db.close()
+
+    @contextmanager
+    def worker(self, vin):
+        """A surviving worker cannot be resolved/rearmed underneath its POST."""
+        handle = None
+        try:
+            key = hashlib.sha256(canonical_vin(vin).encode("ascii")).hexdigest()
+            handle = open(str(self.path) + "." + key + ".lock", "a+b")
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            if handle is not None:
+                handle.close()
+            raise OnStarError("Motor bloqueado: storage inaccesible o control en curso") from None
+        try:
+            yield
+        finally:
+            handle.close()
+
+    def inspect(self, vin):
+        """Local read only, no authentication or network; contains private identifiers."""
+        vin = canonical_vin(vin)
+        with self._db() as db:
+            return db.execute("SELECT attempt, action, request_id, resolved FROM attempts "
+                              "WHERE vin=? ORDER BY rowid DESC", (vin,)).fetchall()
+
+    def reserve(self, vin, action):
+        attempt = uuid.uuid4().hex
+        with self._db() as db:
+            rows = db.execute("SELECT attempt, resolved FROM attempts WHERE vin=? "
+                              "ORDER BY rowid DESC", (vin,)).fetchall()
+            if any(row[1] == 0 for row in rows):
+                raise ValueError()
+            db.execute("INSERT INTO attempts(attempt,vin,action) VALUES (?,?,?)", (attempt, vin, action))
+        if self.inspect(vin)[0] != (attempt, action, None, 0):
+            raise OnStarError("No se pudo verificar el marcador durable")
+        return attempt
+
+    def remember_request(self, vin, attempt, request_id):
+        with self._db() as db:
+            if db.execute("UPDATE attempts SET request_id=? WHERE vin=? AND attempt=? AND resolved=0",
+                          (request_id, vin, attempt)).rowcount != 1:
+                raise ValueError()
+        if self.inspect(vin)[0][2] != request_id:
+            raise OnStarError("No se pudo verificar requestId")
+
+    def confirm_provider(self, vin, attempt):
+        """Only after unambiguous SUCCESS; retain evidence, not physical telemetry."""
+        with self._db() as db:
+            if db.execute("UPDATE attempts SET resolved=2 WHERE vin=? AND attempt=? AND resolved=0 "
+                          "AND request_id IS NOT NULL", (vin, attempt)).rowcount != 1:
+                raise ValueError()
+        row = self.inspect(vin)[0]
+        if row[0] != attempt or row[3] != 2:
+            raise OnStarError("Cierre durable no verificado")
+
+    def reconcile(self, vin, attempt, *, acknowledgement):
+        """Human-only, exact pending attempt; never dispatches or logs into OnStar."""
+        vin = canonical_vin(vin)
+        if acknowledgement != "VERIFIQUE PRESENCIALMENTE Y RECONCILIE LA ORDEN":
+            raise OnStarError("Se requiere reconciliación humana explícita")
+        with self.worker(vin):
+            with self._db() as db:
+                if db.execute("UPDATE attempts SET resolved=1 WHERE vin=? AND attempt=? AND resolved=0",
+                              (vin, attempt)).rowcount != 1:
+                    raise ValueError()
+            rows = self.inspect(vin)
+            if not any(row[0] == attempt and row[3] == 1 for row in rows):
+                raise OnStarError("Reconciliación no verificada")
 
 
 def _b64(value: bytes) -> str:
@@ -175,6 +330,51 @@ class OnStarClient:
         self._expires = 0.0
         self._last_refresh = float("-inf")
         self._refresh_result = None
+        self._engine_gate = threading.RLock()
+        self._engine_journal = None
+        self._engine_revoked = False
+
+    def configure_engine_storage(self, path):
+        # A new client has no in-flight admission; never initialize storage here.
+        with self._engine_gate:
+            self._engine_journal = EngineJournal(path)
+
+    def request_engine_revocation(self):
+        # Nonblocking intent: HA calls this BEFORE queueing executor work. A
+        # queued old worker must see reload even if all executor slots are busy.
+        self._engine_revoked = True
+
+    def revoke_engine(self):
+        self.request_engine_revocation()
+        # Barrier only: POST that already crossed its check may finish. Waiting
+        # for it belongs in the executor, never on HA's event loop.
+        with self._engine_gate:
+            pass
+
+    def recover_engine(self, vin):
+        """One history GET only. Never authenticate (token POST), dispatch or clear.
+
+        Existing ordinary read-only setup may authenticate separately. If no
+        requestId survived the crash, only local/presential reconciliation is possible.
+        """
+        vin = canonical_vin(vin)
+        if self._engine_journal is None:
+            raise OnStarError("Registro durable no configurado")
+        rows = self._engine_journal.inspect(vin)
+        if not rows or rows[0][3] != 0 or rows[0][2] is None:
+            raise OnStarError("Sin requestId pendiente; requiere verificación humana")
+        if not self._token or time.monotonic() >= self._expires:
+            raise OnStarAuthError("Se requiere sesión de lectura vigente; recuperación no autentica")
+        _, action, request_id, _ = rows[0]
+        path = "/veh/cmd/v3/history/" + CONTROLS[action][0] + "/requests/" + urllib.parse.quote(request_id, safe="")
+        try:
+            status, body = self._request(path, token=self._token)
+            result = json.loads(body)["status"] if status == 200 else None
+            if result not in {"SUCCESS", "FAILED", "TIMEOUT", "IN_PROGRESS", "PENDING", "QUEUED", "REQUESTED"}:
+                raise ValueError()
+            return result
+        except Exception:
+            raise OnStarError("Historial no confirmado; pendiente conservado") from None
 
     def _request(self, path: str, data: bytes | None = None,
                  token: str | None = None, method: str | None = None) -> tuple[int, str]:
@@ -265,17 +465,28 @@ class OnStarClient:
             return self._control(vin, action, timeout, interval)
         if engine_start_enabled is not True:
             raise OnStarError("Piloto de arranque remoto deshabilitado")
-        if not isinstance(vin, str) or not vin:
-            raise OnStarError("Control o vehículo inválido")
+        vin = canonical_vin(vin)
         # Acquired by the synchronous worker before any login/HTTP. A cancelled
         # asyncio waiter or entry reload cannot release this worker's VIN lock.
         engine_lock = _engine_lock_for(vin)
         if not engine_lock.acquire(blocking=False):
             raise OnStarError("Ya hay un control de motor en curso")
         try:
-            if not math.isfinite(timeout) or timeout < 0 or not math.isfinite(interval) or interval <= 0:
-                raise ValueError()
-            self._control(vin, action, timeout, interval)
+            with self._engine_gate:
+                if self._engine_revoked or self._engine_journal is None:
+                    raise OnStarError("Motor no disponible")
+                if not math.isfinite(timeout) or timeout < 0 or not math.isfinite(interval) or interval <= 0:
+                    raise ValueError()
+                journal = self._engine_journal
+            with journal.worker(vin):
+                with self._engine_gate:
+                    if self._engine_revoked:
+                        raise OnStarError("Sesión revocada")
+                    # Internal one-shot admission for this explicit call only.
+                    # No persisted per-attempt authorization or separate arm.
+                    attempt = journal.reserve(vin, action)
+                self._control(vin, action, timeout, interval, engine_attempt=attempt)
+                journal.confirm_provider(vin, attempt)
             return "PROVEEDOR_CONFIRMADO_MOTOR_NO_VERIFICADO"
         except OnStarAuthError:
             raise OnStarAuthError("Autenticación requerida; no se repitió la orden") from None
@@ -285,7 +496,8 @@ class OnStarClient:
         finally:
             engine_lock.release()
 
-    def _control(self, vin: str, action: str, timeout: float, interval: float) -> str:
+    def _control(self, vin: str, action: str, timeout: float, interval: float,
+                 *, engine_attempt=None) -> str:
         """Send one physical command, without retrying an uncertain submission.
 
         Cancellation aliases use the same observed cancelAlert route. Command
@@ -293,13 +505,36 @@ class OnStarClient:
         """
         if action not in CONTROLS or not vin:
             raise OnStarError("Control o vehículo inválido")
+        engine = action in {"start_engine", "cancel_engine_start"}
+        if engine and (engine_attempt is None or self._engine_journal is None):
+            raise OnStarError("Admisión de motor ausente")
         if not self._token or time.monotonic() >= self._expires:
             self.login()
         token = self._token
         command, payload = CONTROLS[action]
         path = "/veh/cmd/v3/" + command + "/" + urllib.parse.quote(vin, safe="")
         data = json.dumps(payload).encode() if payload is not None else b""
-        status, body = self._request(path, data=data, token=token, method="POST")
+        if engine:
+            # Reload/revoke and entry into POST have one ordering. Reload waits
+            # in the executor if POST already started, never on the event loop.
+            with self._engine_gate:
+                if self._engine_revoked:
+                    raise OnStarError("Sesión revocada; sin envío nuevo")
+                if self._engine_journal.inspect(vin)[0] != (engine_attempt, action, None, 0):
+                    raise OnStarError("Marcador durable inválido")
+                status, body = self._request(path, data=data, token=token, method="POST")
+        else:
+            status, body = self._request(path, data=data, token=token, method="POST")
+        if engine:
+            # Keep a usable requestId even when the HTTP status rejects the
+            # submission. It is evidence for recovery, never permission to resend.
+            try:
+                returned = json.loads(body)
+                known_id = returned.get("requestId") if isinstance(returned, dict) else None
+            except (ValueError, TypeError):
+                known_id = None
+            if isinstance(known_id, str) and known_id:
+                self._engine_journal.remember_request(vin, engine_attempt, known_id)
         if status in (401, 403):
             self._token = None
             raise OnStarAuthError("Autenticación requerida; no se repitió la orden")

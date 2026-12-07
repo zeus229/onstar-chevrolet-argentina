@@ -41,8 +41,13 @@ async def async_setup(hass, config):
 
 
 async def async_setup_entry(hass, entry):
+    previous = hass.data.get(DOMAIN, {}).get(entry.entry_id)
+    if previous:
+        previous["client"].request_engine_revocation()
+        await hass.async_add_executor_job(previous["client"].revoke_engine)
     settings = entry.data
     client = make_client(settings, hass.config.path(KEY_FILENAME))
+    client.configure_engine_storage(hass.config.path(".storage", "onstar_uy_engine.sqlite"))
     try:
         vehicles = await hass.async_add_executor_job(client.vehicles)
         vin = settings.get("vin")
@@ -120,6 +125,10 @@ async def async_setup_entry(hass, entry):
 
 
 async def async_unload_entry(hass, entry):
+    state = hass.data.get(DOMAIN, {}).get(entry.entry_id)
+    if state:
+        state["client"].request_engine_revocation()
+        await hass.async_add_executor_job(state["client"].revoke_engine)
     unloaded = await hass.config_entries.async_unload_platforms(entry, ["sensor", "binary_sensor", "device_tracker", "button"])
     if unloaded:
         hass.data[DOMAIN].pop(entry.entry_id, None)

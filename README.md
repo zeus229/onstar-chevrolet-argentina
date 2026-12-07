@@ -1,5 +1,12 @@
 # OnStar Chevrolet Uruguay — versión de Diego (`v0.8.3-diego.1`)
 
+> **Candidata de seguridad offline, no autorizada para uso vivo:** el piloto de motor
+> conserva la habilitación inicial y admite un intento interno por clic explícito,
+> sin armado manual por uso. El journal por VIN bloquea tras timeout o incertidumbre,
+> incluso después de reinicio o reauth, hasta reconciliación humana. Ver
+> [operación y límites del journal](docs/ENGINE-SAFETY.md); las instrucciones históricas
+> de instalación de abajo no autorizan desplegar ni habilitar esta candidata.
+
 > **Esto es un fork** de [`dgg006/onstar-chevrolet-uruguay`](https://github.com/dgg006/onstar-chevrolet-uruguay) (v0.8.3), con sensores agregados y tests. El código base y casi toda la documentación de más abajo son del autor original. **No es oficial de GM, Chevrolet ni OnStar.** Cuando el autor incorpore estos cambios (o los que le propuse en su [issue #3](https://github.com/dgg006/onstar-chevrolet-uruguay/issues/3)), conviene volver a la versión original.
 
 ## Qué agrega este fork

@@ -4,6 +4,7 @@ import concurrent.futures
 import importlib.util
 from pathlib import Path
 import threading
+import tempfile
 import time
 import unittest
 from unittest.mock import Mock, patch
@@ -21,10 +22,15 @@ class RemoteStartTests(unittest.TestCase):
         c = client.OnStarClient('fake-user', 'fake-password', 'fake-key', 'fake-device')
         c._token, c._expires = 'fake-token', time.monotonic() + 1000
         c._request = Mock(side_effect=list(responses))
+        c._test_storage = tempfile.TemporaryDirectory()
+        self.addCleanup(c._test_storage.cleanup)
+        path = Path(c._test_storage.name) / 'engine.sqlite'
+        client.EngineJournal.initialize(path)
+        c.configure_engine_storage(path)
         return c
 
     def invoke(self, c, action, **kwargs):
-        return c.control('FAKE/VIN', action, engine_start_enabled=True, **kwargs)
+        return c.control('1G1AA1AA1A1000001', action, engine_start_enabled=True, **kwargs)
 
     def test_disabled_before_login_or_transport_for_both_actions(self):
         for action in ACTIONS:
@@ -34,7 +40,7 @@ class RemoteStartTests(unittest.TestCase):
                     c._token = None
                     c.login = Mock()
                     with self.assertRaises(client.OnStarError):
-                        c.control('FAKE/VIN', action, engine_start_enabled=enabled)
+                        c.control('1G1AA1AA1A1000001', action, engine_start_enabled=enabled)
                     c.login.assert_not_called()
                     c._request.assert_not_called()
 
@@ -47,7 +53,7 @@ class RemoteStartTests(unittest.TestCase):
                 with patch.object(client.time, 'sleep'):
                     self.assertEqual(self.invoke(c, action), SUCCESS)
                 calls = c._request.call_args_list
-                self.assertEqual(calls[0].args[0], '/veh/cmd/v3/' + route + '/FAKE%2FVIN')
+                self.assertEqual(calls[0].args[0], '/veh/cmd/v3/' + route + '/1G1AA1AA1A1000001')
                 self.assertEqual(calls[0].kwargs['data'], b'')
                 self.assertEqual(calls[0].kwargs['method'], 'POST')
                 for call in calls[1:]:
@@ -146,6 +152,7 @@ class ExecutorCancellationTests(unittest.IsolatedAsyncioTestCase):
         for action, other in (('start_engine', 'cancel_engine_start'), ('cancel_engine_start', 'start_engine')):
             entered, release, finished = threading.Event(), threading.Event(), threading.Event()
             c = RemoteStartTests().make_client()
+            self.addCleanup(c._test_storage.cleanup)
 
             def transport(path, **kwargs):
                 if kwargs.get('method') == 'POST':
@@ -159,7 +166,7 @@ class ExecutorCancellationTests(unittest.IsolatedAsyncioTestCase):
 
             def invoke():
                 try:
-                    return c.control('FAKE/VIN', action, engine_start_enabled=True)
+                    return c.control('1G1AA1AA1A1000001', action, engine_start_enabled=True)
                 finally:
                     finished.set()
 
@@ -171,7 +178,7 @@ class ExecutorCancellationTests(unittest.IsolatedAsyncioTestCase):
                     await future
                 for blocked in (action, other):
                     with self.assertRaisesRegex(client.OnStarError, 'en curso'):
-                        c.control('FAKE/VIN', blocked, engine_start_enabled=True)
+                        c.control('1G1AA1AA1A1000001', blocked, engine_start_enabled=True)
                 self.assertEqual(c._request.call_count, 1)
             finally:
                 release.set()

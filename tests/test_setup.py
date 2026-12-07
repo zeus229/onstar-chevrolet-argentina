@@ -3,6 +3,7 @@ import asyncio
 from functools import partial
 import importlib.util
 import threading
+import tempfile
 import time
 from pathlib import Path
 import sys
@@ -52,8 +53,14 @@ class SetupTests(unittest.IsolatedAsyncioTestCase):
         self.client_module = client_module
         self.auth_error = client_module.OnStarAuthError
         self.network_error = client_module.OnStarError
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.storage = Path(self.tmp.name) / '.storage'
+        self.storage.mkdir()
+        self.client_module.EngineJournal.initialize(self.storage / 'onstar_uy_engine.sqlite')
         self.client = types.SimpleNamespace(
-            vehicles=lambda: [{'vin':'FAKE-A'}],
+            configure_engine_storage=Mock(), request_engine_revocation=Mock(), revoke_engine=Mock(),
+            vehicles=lambda: [{'vin':'1G1AA1AA1A1000001'}],
             health=lambda vin: {}, extra_readings=lambda vin: {}, location=lambda vin: None)
         credentials = types.ModuleType('setup_test_package.credentials')
         credentials.KEY_FILENAME = 'test.json'
@@ -68,10 +75,10 @@ class SetupTests(unittest.IsolatedAsyncioTestCase):
                 'homeassistant.helpers':helpers,'homeassistant.exceptions':exceptions,
                 'homeassistant.helpers.update_coordinator':updates}):
             spec.loader.exec_module(self.module)
-        self.hass = types.SimpleNamespace(data={},config=types.SimpleNamespace(path=lambda p:p),
+        self.hass = types.SimpleNamespace(data={},config=types.SimpleNamespace(path=lambda *p:str(Path(self.tmp.name).joinpath(*p))),
             async_add_executor_job=AsyncMock(side_effect=lambda func,*args:func(*args)),
             config_entries=types.SimpleNamespace(async_forward_entry_setups=AsyncMock()))
-        self.entry = types.SimpleNamespace(data={'vin':'FAKE-A','auto_refresh':False,'scan_interval':1800},entry_id='test')
+        self.entry = types.SimpleNamespace(data={'vin':'1G1AA1AA1A1000001','auto_refresh':False,'scan_interval':1800},entry_id='test')
 
     async def test_cancel_and_reload_keep_engine_exclusion_until_worker_finishes(self):
         """Real client/button/setup/unload, real threads, only HTTP and HA are fake."""
@@ -101,7 +108,7 @@ class SetupTests(unittest.IsolatedAsyncioTestCase):
         def new_client():
             c = self.client_module.OnStarClient('fake-user', 'fake-password', 'fake-key', 'fake-device')
             c._token, c._expires = 'fake-token', time.monotonic() + 1000
-            c.vehicles = lambda: [{'vin': 'FAKE-A'}]
+            c.vehicles = lambda: [{'vin': '1G1AA1AA1A1000001'}]
             c.health = c.extra_readings = lambda vin: {}
             c.location = lambda vin: None
             c._request = Mock(side_effect=lambda path, **kw: (
@@ -131,7 +138,11 @@ class SetupTests(unittest.IsolatedAsyncioTestCase):
                                     raise AssertionError('Test worker did not release')
                             return transport(path, **kwargs)
 
-                        old._request.side_effect = blocked_transport
+                        # Old worker ends uncertain; completion must not clear its pending.
+                        def uncertain_transport(path, **kwargs):
+                            value = blocked_transport(path, **kwargs)
+                            return value if kwargs.get('method') == 'POST' else (500, '{}')
+                        old._request.side_effect = uncertain_transport
 
                         def executor(func, *args):
                             def run():
@@ -158,7 +169,10 @@ class SetupTests(unittest.IsolatedAsyncioTestCase):
                             if cancel_executor:
                                 self.assertTrue(executor_futures[0].cancel())
                                 await asyncio.sleep(0)
-                            self.assertTrue(await self.module.async_unload_entry(self.hass, self.entry))
+                            unloading = asyncio.create_task(self.module.async_unload_entry(self.hass, self.entry))
+                            await asyncio.sleep(0)
+                            release.set()
+                            self.assertTrue(await unloading)
                             self.assertNotIn('test', self.hass.data['onstar_uy'])
                             replacement = self.client = new_client()
                             await self.module.async_setup_entry(self.hass, self.entry)
@@ -172,22 +186,45 @@ class SetupTests(unittest.IsolatedAsyncioTestCase):
                             replacement._request.assert_not_called()
                             # Another VIN stays independent, even on the active client.
                             self.assertEqual(await asyncio.to_thread(
-                                old.control, 'FAKE-B', action, engine_start_enabled=True), success)
+                                replacement.control, '1G1AA1AA1A1000002', action, engine_start_enabled=True), success)
                             self.assertEqual(sum(call.kwargs.get('method') == 'POST'
-                                                 for call in old._request.call_args_list), 2)
+                                                 for call in old._request.call_args_list), 1)
                         finally:
                             release.set()
                             self.assertTrue(await asyncio.to_thread(finished.wait, 2))
                             try:
                                 await asyncio.wait_for(active._engine_task, 2)
+                            except RuntimeError:
+                                pass  # expected uncertain history response
                             except asyncio.CancelledError:
                                 if not cancel_executor:
                                     raise
-                        # Only real worker completion allows a new command after reload.
-                        self.assertEqual(await asyncio.to_thread(
-                            replacement.control, 'FAKE-A', action, engine_start_enabled=True), success)
+                        # Completion/reload never resolves the durable pending marker.
+                        with self.assertRaises(self.network_error):
+                            replacement.control('1G1AA1AA1A1000001', action, engine_start_enabled=True)
                         self.assertEqual(replacement._request.call_count, 2)
+                        ledger = self.client_module.EngineJournal(self.storage / 'onstar_uy_engine.sqlite')
+                        for vin in ('1G1AA1AA1A1000001',):
+                            ledger.reconcile(vin, ledger.inspect(vin)[0][0], acknowledgement=
+                                'VERIFIQUE PRESENCIALMENTE Y RECONCILIE LA ORDEN')
                         await self.module.async_unload_entry(self.hass, self.entry)
+
+    async def test_failed_unload_revokes_old_queued_admission(self):
+        c = self.client_module.OnStarClient('fake', 'fake', 'fake', 'fake')
+        c.vehicles = lambda: [{'vin': '1G1AA1AA1A1000001'}]
+        c.health = c.extra_readings = lambda vin: {}
+        c.location = lambda vin: None
+        c._request = Mock(side_effect=AssertionError('No network allowed'))
+        self.client = c
+        await self.module.async_setup_entry(self.hass, self.entry)
+        self.hass.config_entries.async_unload_platforms = AsyncMock(return_value=False)
+        self.assertFalse(await self.module.async_unload_entry(self.hass, self.entry))
+        for action in ('start_engine', 'cancel_engine_start'):
+            with self.assertRaises(self.network_error):
+                c.control('1G1AA1AA1A1000001', action, engine_start_enabled=True)
+        c._request.assert_not_called()
+        ledger = self.client_module.EngineJournal(self.storage / 'onstar_uy_engine.sqlite')
+        self.assertEqual(ledger.inspect('1G1AA1AA1A1000001'), [])
 
     async def test_setup_auth_failure_is_not_retryable(self):
         self.client.vehicles = lambda: (_ for _ in ()).throw(self.auth_error('Rejected'))
@@ -201,7 +238,7 @@ class SetupTests(unittest.IsolatedAsyncioTestCase):
             await self.module.async_setup_entry(self.hass,self.entry)
 
     async def test_missing_or_ambiguous_vehicle_is_entry_error(self):
-        for vehicles, vin in [([], 'FAKE-A'), ([{'vin':'OTHER'}], 'FAKE-A'),
+        for vehicles, vin in [([], '1G1AA1AA1A1000001'), ([{'vin':'OTHER'}], '1G1AA1AA1A1000001'),
                               ([{'vin':'A'},{'vin':'B'}], None)]:
             with self.subTest(vehicles=vehicles):
                 self.client.vehicles = lambda: vehicles
