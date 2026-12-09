@@ -42,6 +42,7 @@ _ENGINE_LOCKS: dict[str, threading.Lock] = {}
 _ENGINE_LOCKS_GUARD = threading.Lock()
 _JOURNAL_LOCKS: dict[str, threading.Lock] = {}
 _JOURNAL_LOCKS_GUARD = threading.Lock()
+ENGINE_STORAGE_WAIT = 5.0  # Per pre-dispatch phase; not a provider/SUCCESS deadline.
 
 
 def _engine_lock_for(vin: str):
@@ -49,23 +50,54 @@ def _engine_lock_for(vin: str):
         return _ENGINE_LOCKS.setdefault(vin, threading.Lock())
 
 
+def _check_storage_wait(cancelled, deadline):
+    if ((cancelled is not None and cancelled())
+            or (deadline is not None and time.monotonic() >= deadline)):
+        raise OnStarError("Espera local revocada o agotada; sin envío nuevo")
+
+
 @contextmanager
-def _journal_access(path, *, reader=False):
+def _journal_access(path, *, reader=False, cancelled=None, deadline=None):
     """Serialize SQLite lifetimes per FILE, not VIN (DELETE readers block commit).
 
     The process mutex covers all clients/entries/VINs using this database. flock
     also coordinates current-code CLI/other processes before opening SQLite.
     Never acquire a VIN/worker lock from here: the ordering is VIN -> file only.
     An old CLI does not honor this new lock: stop Core before CLI/rollback as before.
+    Pre-dispatch callers supply cancellation/deadline without holding the POST
+    gate. Post-dispatch evidence/confirmation deliberately has no such policy:
+    revocation must not discard a received SUCCESS or its original timestamp.
     """
     path = Path(path).resolve()
     with _JOURNAL_LOCKS_GUARD:
         lock = _JOURNAL_LOCKS.setdefault(str(path), threading.Lock())
-    with lock:
+    bounded = cancelled is not None or deadline is not None
+    if bounded:
+        while True:
+            _check_storage_wait(cancelled, deadline)
+            if lock.acquire(timeout=0.05):
+                break
+    else:
+        lock.acquire()
+    try:
+        _check_storage_wait(cancelled, deadline)
         fd = os.open(str(path) + ".access.lock", os.O_CREAT | os.O_RDWR, 0o600)
         with os.fdopen(fd, "a+b") as handle:
-            fcntl.flock(handle, fcntl.LOCK_SH if reader else fcntl.LOCK_EX)
+            mode = fcntl.LOCK_SH if reader else fcntl.LOCK_EX
+            if bounded:
+                while True:
+                    _check_storage_wait(cancelled, deadline)
+                    try:
+                        fcntl.flock(handle, mode | fcntl.LOCK_NB)
+                        break
+                    except BlockingIOError:
+                        time.sleep(0.05)
+            else:
+                fcntl.flock(handle, mode)
+            _check_storage_wait(cancelled, deadline)
             yield
+    finally:
+        lock.release()
 
 
 class OnStarError(Exception):
@@ -123,9 +155,9 @@ class EngineJournal:
         return cls(path)
 
     @contextmanager
-    def _db(self):
+    def _db(self, *, cancelled=None, deadline=None):
         try:
-            with _journal_access(self.path):
+            with _journal_access(self.path, cancelled=cancelled, deadline=deadline):
                 with self._db_transaction() as db:
                     yield db
         except Exception:
@@ -182,22 +214,22 @@ class EngineJournal:
         finally:
             handle.close()
 
-    def inspect(self, vin):
+    def inspect(self, vin, *, cancelled=None, deadline=None):
         """Local read only, no authentication or network; contains private identifiers."""
         vin = canonical_vin(vin)
-        with self._db() as db:
+        with self._db(cancelled=cancelled, deadline=deadline) as db:
             return db.execute("SELECT attempt, action, request_id, resolved FROM attempts "
                               "WHERE vin=? ORDER BY rowid DESC", (vin,)).fetchall()
 
-    def reserve(self, vin, action):
+    def reserve(self, vin, action, *, cancelled=None, deadline=None):
         attempt = uuid.uuid4().hex
-        with self._db() as db:
+        with self._db(cancelled=cancelled, deadline=deadline) as db:
             rows = db.execute("SELECT attempt, resolved FROM attempts WHERE vin=? "
                               "ORDER BY rowid DESC", (vin,)).fetchall()
             if any(row[1] == 0 for row in rows):
                 raise ValueError()
             db.execute("INSERT INTO attempts(attempt,vin,action) VALUES (?,?,?)", (attempt, vin, action))
-        if self.inspect(vin)[0] != (attempt, action, None, 0):
+        if self.inspect(vin, cancelled=cancelled, deadline=deadline)[0] != (attempt, action, None, 0):
             raise OnStarError("No se pudo verificar el marcador durable")
         return attempt
 
@@ -552,12 +584,10 @@ class OnStarClient:
                     raise ValueError()
                 journal = self._engine_journal
             with journal.worker(vin):
-                with self._engine_gate:
-                    if self._engine_revoked:
-                        raise OnStarError("Sesión revocada")
-                    # Internal one-shot admission for this explicit call only.
-                    # No persisted per-attempt authorization or separate arm.
-                    attempt = journal.reserve(vin, action)
+                # Never retain the POST/revocation gate while waiting on storage.
+                # A cancelled pre-dispatch wait cannot authenticate or send.
+                attempt = journal.reserve(vin, action, cancelled=lambda: self._engine_revoked,
+                                          deadline=time.monotonic() + ENGINE_STORAGE_WAIT)
                 self._control(vin, action, timeout, interval, engine_attempt=attempt)
             return "PROVEEDOR_CONFIRMADO_MOTOR_NO_VERIFICADO"
         except OnStarAuthError:
@@ -580,6 +610,8 @@ class OnStarClient:
         engine = action in {"start_engine", "cancel_engine_start"}
         if engine and (engine_attempt is None or self._engine_journal is None):
             raise OnStarError("Admisión de motor ausente")
+        if engine and self._engine_revoked:
+            raise OnStarError("Sesión revocada; sin envío nuevo")
         if not self._token or time.monotonic() >= self._expires:
             self.login()
         token = self._token
@@ -587,15 +619,16 @@ class OnStarClient:
         path = "/veh/cmd/v3/" + command + "/" + urllib.parse.quote(vin, safe="")
         data = json.dumps(payload).encode() if payload is not None else b""
         if engine:
+            # The VIN worker/flock still excludes reconciliation/new commands.
+            # Validate outside the POST gate: bounded/revocable storage waits must
+            # not block revoke_engine/unload. The durable marker is never cleared.
+            if self._engine_journal.inspect(
+                    vin, cancelled=lambda: self._engine_revoked,
+                    deadline=time.monotonic() + ENGINE_STORAGE_WAIT)[0] != (engine_attempt, action, None, 0):
+                raise OnStarError("Marcador durable inválido")
             # Reload/revoke and entry into POST have one ordering. Reload waits
             # in the executor if POST already started, never on the event loop.
             with self._engine_gate:
-                if self._engine_revoked:
-                    raise OnStarError("Sesión revocada; sin envío nuevo")
-                if self._engine_journal.inspect(vin)[0] != (engine_attempt, action, None, 0):
-                    raise OnStarError("Marcador durable inválido")
-                # File coordination can wait for a UI reader. Honor nonblocking
-                # unload/reload intent again after that wait, before any POST.
                 if self._engine_revoked:
                     raise OnStarError("Sesión revocada; sin envío nuevo")
                 status, body = self._request(path, data=data, token=token, method="POST")

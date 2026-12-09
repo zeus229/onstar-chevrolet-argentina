@@ -80,8 +80,41 @@ espera sucede antes de abrir SQLite; no se cambia `journal_mode=delete`, `timeou
 FULL, el schema/admisión base ni el tratamiento fail-closed de errores reales o de
 un acceso externo que no coopera. Una lectura UI larga retrasa el cierre durable;
 no pierde SUCCESS ni reancla el vencimiento: sigue siendo recepción de SUCCESS+900.
-Después de una posible espera en la validación pre-POST se comprueba de nuevo la
-revocación, evitando enviar si el unload/reload pidió revocar mientras se esperaba.
+Después de la validación pre-POST se comprueba de nuevo la revocación bajo el gate
+de despacho. Las esperas de storage no retienen ese gate (corrección siguiente).
+
+### Unload y esperas pre-despacho (corrección de 37c04b4)
+
+La coordinación anterior podía esperar indefinidamente con `_engine_gate` tomado
+en `reserve` o preflight, bloqueando `revoke_engine`/unload. Se separan las dos
+políticas, sin eliminar la coordinación entre conexiones ni modificar el journal:
+
+- **Antes de despachar:** reserva y validación pre-POST se ejecutan fuera del gate.
+  Cada fase tiene un deadline monotónico de **5 segundos** para adquirir mutex/flock;
+  la reserva comparte ese deadline con su lectura de verificación. Se comprueba
+  revocación y deadline al adquirir y durante reintentos locales cada 50 ms
+  (más latencia del scheduler). No es polling de red ni un nuevo timeout OnStar.
+- La revocación se observa sin necesitar el gate retenido por otra espera de
+  storage. `revoke_engine` puede terminar con ese mutex/flock **todavía retenido**
+  por el lector/otro proceso. El worker abandona la espera sin login/POST durante
+  reserva; en preflight no envía la orden física. No se reintenta la orden.
+- El gate solo protege el último check de revocación y el POST original; conserva
+  su semántica de barrera si un POST ya cruzó el check. Puede esperar ese POST real,
+  **no** la espera local de reserva/preflight. El lock VIN/worker sigue tomado
+  durante todo el intento: nadie puede reconciliar o admitir otra orden del mismo
+  VIN entre la verificación durable fuera del gate y el despacho.
+- Si no hubo reserva, la espera fallida no crea una fila. Si el marcador ya se
+  confirmó antes de revocar/agotar la espera, se conserva pendiente y bloquea:
+  **no se borra automáticamente**, aunque este worker no haya llegado a enviar.
+- **Después del despacho:** conservar requestId y cerrar SUCCESS no reciben callback
+  de cancelación ni deadline de admisión. Esperan storage fuera del gate y pueden
+  persistir después del unload, conservando recepción de SUCCESS+900. Revocación o
+  cancelación del waiter nunca descarta esa confirmación. No se reancla al escribir.
+
+El límite anterior acota esperas de mutex/flock, no un filesystem colgado ni la
+duración de I/O SQLite ya iniciada. Esos trabajos también quedan fuera del gate.
+UI, CLI y cierre post-despacho conservan espera coordinada sin ese deadline de
+admisión; no debe confundirse terminar unload con terminar el worker superviviente.
 
 Código anterior, CLI f914 y clientes SQLite externos **no** adquieren este nuevo
 flock. No se promete coordinación con versiones simultáneas que lo ignoran:
@@ -140,28 +173,39 @@ Intérprete `/usr/local/bin/python`, **Python 3.13.16**. `unittest` del proyecto
 pytest/conftest alternativos. Transporte enteramente falso, SQLite temporal real,
 threads y subprocesos reales; ningún paquete instalado ni Core compilado.
 
-- `python -m unittest discover -s tests -p test_estimated_session.py -q`: 16 passed,
+- `python -m unittest discover -s tests -p test_estimated_session.py -q`: 28 passed,
   0 failed, 0 skipped; exit 0.
-- `python -m unittest discover -s tests -q`: 116 passed, 0 failed, 0 skipped; exit 0.
+- `python -m unittest discover -s tests -q`: 128 passed, 0 failed, 0 skipped; exit 0.
 - `python scripts/check_engine_regression.py`: exit 0; incertidumbre base 2 POST
   falsos/candidata 1; rollback a base histórica con piloto inaccesible 0 POST;
   clases previas y definiciones de controles de cuatro plataformas conservadas.
 - `python scripts/check_public_files.py`: exit 0, public file checks passed.
 - `git diff --check`: exit 0.
 
-Las 16 pruebas de sesión incluyen UTC del primer SUCCESS vs login/POST/escritura
+Las 28 pruebas de sesión incluyen UTC del primer SUCCESS vs login/POST/escritura
 demorados, envío demorado sin consumir el TTL desde SUCCESS, incertidumbre inicial
 y sesión previa, cancelación y nuevo start,
 fallos atómicos de inserción/commit, rollback/upgrade real del código f914,
 restauración por nuevo proceso sin red, waiter cancelado/revocación con worker vivo,
 SQLite ausente sin creación, countdown/reload/expiración/unload y error de lectura.
-La corrección agrega cuatro pruebas: start y cancel frente a una lectura SQLite
+La corrección de f8d5b0f agregó cuatro pruebas: start y cancel frente a una lectura SQLite
 real retenida al recibir SUCCESS (cada una con lector de mismo VIN y de otro VIN,
 clientes separados y modo DELETE verificado), proceso CLI coordinado y revocación
 tras validación pre-POST. En ambas acciones el cierre queda en `resolved=2`, sin
 POST adicional: start conserva estimación, cancel la termina. La misma barrera se
 ejecutó cargando el cliente original de `f8d5b0f`, reproduciendo para ambas acciones
 el error y `resolved=0`; start sin estimación/cancel manteniendo la anterior.
+Las pruebas de la corrección de unload incluyen matriz mutex/flock × reserva/preflight
+para start y cancel, deadline sin revocación en ambas fases y ambos locks, y SUCCESS
+post-despacho coincidente con revocación para ambas acciones. Los bloqueos son
+reales y las barreras observan reintentos después de un acquire/LOCK_NB fallido;
+se exige terminar revocación y worker antes de liberar el bloqueo en pre-despacho.
+En SUCCESS se retiene tanto lector UI como flock externo: unload termina antes de
+liberarlos pero el worker conserva la confirmación, luego cierra `resolved=2` y
+start/cancel actualizan la estimación. El flock externo también verifica el mismo
+vencimiento absoluto capturado antes de esperar, sin reanclarlo al commit.
+El helper de crash solo se adapta para reenviar los keywords de espera; conserva
+sus puntos de caída y las pruebas de fail-closed originales.
 Las fronteras HA de estas pruebas son dobles de API; se ejecuta la lógica real de
 la entidad. **No se ejecutó `tests/ha_runtime`, no se instaló Core ni se verificó el
 registro/scheduler de HA real**, el proveedor, cancelación física ni comportamiento

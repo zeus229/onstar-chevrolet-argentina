@@ -1,7 +1,8 @@
 """Offline session invariants: fake transport, real SQLite and worker threads."""
 import asyncio
 import concurrent.futures
-from contextlib import closing
+from contextlib import closing, contextmanager
+import fcntl
 import importlib.util
 from pathlib import Path
 import sqlite3
@@ -109,7 +110,7 @@ class SessionTests(unittest.TestCase):
                     acknowledgement='VERIFIQUE PRESENCIALMENTE Y RECONCILIE LA ORDEN')
                 self.assertEqual(self.journal.estimated_session_end(VIN), 1900)
 
-    def _held_ui_read_at_success(self, action, reader_vin):
+    def _held_ui_read_at_success(self, action, reader_vin, *, revoke=False):
         """Real SHARED SQLite lock, paused deterministically during SUCCESS."""
         if action == 'cancel_engine_start': self.command(c=self.make_client())
         c = self.make_client()
@@ -139,7 +140,7 @@ class SessionTests(unittest.TestCase):
             self.assertEqual(db.execute('PRAGMA journal_mode').fetchone(), ('delete',))
         with patch.object(client.sqlite3, 'connect', side_effect=lambda *a, **k:
                 real_connect(*a, **k, factory=HeldRead)), \
-                concurrent.futures.ThreadPoolExecutor(max_workers=1) as workers, \
+                concurrent.futures.ThreadPoolExecutor(max_workers=2) as workers, \
                 concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix='held-ui') as readers:
             worker = workers.submit(self.command, action, c)
             try:
@@ -148,6 +149,9 @@ class SessionTests(unittest.TestCase):
                 self.assertTrue(reading.wait(3))
                 allow_success.set()
                 self.assertTrue(confirming.wait(3))
+                if revoke:
+                    c.request_engine_revocation()
+                    workers.submit(c.revoke_engine).result(timeout=0.5)
                 # Before this fix, commit fails immediately with SQLITE_BUSY and
                 # resolved=0. The corrected writer waits BEFORE opening SQLite.
                 with self.assertRaises(concurrent.futures.TimeoutError): worker.result(timeout=0.15)
@@ -169,6 +173,145 @@ class SessionTests(unittest.TestCase):
     def test_cancel_success_waits_for_ui_reader_same_file_across_vins_and_clients(self):
         for reader_vin in (VIN, OTHER_VIN):
             with self.subTest(reader_vin=reader_vin): self._held_ui_read_at_success('cancel_engine_start', reader_vin)
+
+    def test_start_success_stays_durable_when_revoked_during_storage_wait(self):
+        self._held_ui_read_at_success('start_engine', OTHER_VIN, revoke=True)
+
+    def test_cancel_success_stays_durable_when_revoked_during_storage_wait(self):
+        self._held_ui_read_at_success('cancel_engine_start', OTHER_VIN, revoke=True)
+
+    def test_success_survives_revocation_during_external_flock_wait(self):
+        for action in ('start_engine', 'cancel_engine_start'):
+            with self.subTest(action=action):
+                c = self.make_client()
+                history, allow_success, confirming = [threading.Event() for _ in range(3)]
+                ends = []
+                transport = c._request.side_effect
+                def request(route, **kwargs):
+                    if not kwargs.get('method'):
+                        history.set()
+                        if not allow_success.wait(3): raise AssertionError('history barrier')
+                    return transport(route, **kwargs)
+                c._request.side_effect = request
+                confirm = c._engine_journal.confirm_provider
+                def confirmed(*args, **kwargs):
+                    ends.append(kwargs['estimated_end'])
+                    confirming.set()
+                    return confirm(*args, **kwargs)
+                c._engine_journal.confirm_provider = confirmed
+                with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                    worker = pool.submit(self.command, action, c)
+                    try:
+                        self.assertTrue(history.wait(3))
+                        with self._storage_blocker('flock'):
+                            allow_success.set()
+                            self.assertTrue(confirming.wait(3))
+                            c.request_engine_revocation()
+                            pool.submit(c.revoke_engine).result(timeout=0.5)
+                            with self.assertRaises(concurrent.futures.TimeoutError): worker.result(timeout=0.15)
+                        self.assertEqual(worker.result(timeout=3), 'PROVEEDOR_CONFIRMADO_MOTOR_NO_VERIFICADO')
+                    finally:
+                        allow_success.set()
+                self.assertEqual(self.journal.inspect(VIN)[0][3], 2)
+                self.assertEqual(self.journal.estimated_session_end(VIN), ends[0])
+                self.assertEqual(c._request.call_count, 2)
+
+    @contextmanager
+    def _storage_blocker(self, kind):
+        if kind == 'mutex':
+            with client._journal_access(self.path, reader=True):
+                yield
+        else:
+            # Independent open description, real kernel flock contention without
+            # holding the process mutex (the worker must pass that mutex first).
+            with open(str(self.path.resolve()) + '.access.lock', 'a+b') as handle:
+                fcntl.flock(handle, fcntl.LOCK_EX)
+                yield
+
+    def _blocked_before_dispatch(self, kind, phase, action, *, revoke=True):
+        c = self.make_client()
+        if phase == 'reserve': c._token = None  # Waiting cannot even authenticate.
+        preflight, allow_preflight, waiting = [threading.Event() for _ in range(3)]
+        inspect = c._engine_journal.inspect
+        calls = [0]
+        def at_preflight(vin, **kwargs):
+            calls[0] += 1
+            if phase == 'preflight' and calls[0] == 2:
+                preflight.set()
+                if not allow_preflight.wait(3): raise AssertionError('preflight barrier')
+            return inspect(vin, **kwargs)
+        c._engine_journal.inspect = at_preflight
+        check = client._check_storage_wait
+        checks = [0]
+        def observed(cancelled, deadline):
+            if (threading.current_thread().name.startswith('wait-worker')
+                    and deadline is not None):
+                checks[0] += 1
+                # Observe a RETRY, not just arrival before lock acquisition:
+                # mutex check #2 follows a failed timed acquire; flock #4
+                # follows a failed LOCK_NB and its local sleep.
+                if checks[0] >= (2 if kind == 'mutex' else 4): waiting.set()
+            return check(cancelled, deadline)
+        with patch.object(client, '_check_storage_wait', side_effect=observed), \
+                patch.object(client, 'ENGINE_STORAGE_WAIT', 5.0 if revoke else 0.15), \
+                concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix='wait-worker') as pool:
+            worker = None
+            try:
+                if phase == 'preflight':
+                    worker = pool.submit(self.command, action, c)
+                    self.assertTrue(preflight.wait(3))
+                with self._storage_blocker(kind):
+                    waiting.clear()
+                    checks[0] = 0
+                    if phase == 'reserve': worker = pool.submit(self.command, action, c)
+                    else: allow_preflight.set()
+                    self.assertTrue(waiting.wait(3))
+                    if revoke:
+                        c.request_engine_revocation()
+                        # The lock is STILL HELD. unload must not depend on it.
+                        pool.submit(c.revoke_engine).result(timeout=0.5)
+                    with self.assertRaises(client.OnStarError): worker.result(timeout=1)
+                    c.login.assert_not_called()
+                    c._request.assert_not_called()
+            finally:
+                allow_preflight.set()
+        rows = self.journal.inspect(VIN)
+        if phase == 'reserve': self.assertEqual(rows, [])
+        else:
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0][1:], (action, None, 0))
+        self.assertIsNone(self.journal.estimated_session_end(VIN))
+
+    def test_unload_revokes_mutex_wait_during_reserve(self):
+        for action in ('start_engine', 'cancel_engine_start'):
+            with self.subTest(action=action): self._blocked_before_dispatch('mutex', 'reserve', action)
+
+    def test_unload_revokes_flock_wait_during_reserve(self):
+        for action in ('start_engine', 'cancel_engine_start'):
+            with self.subTest(action=action): self._blocked_before_dispatch('flock', 'reserve', action)
+
+    def test_unload_revokes_mutex_wait_during_preflight(self):
+        # Fresh journal per action: an abandoned durable marker must stay blocking.
+        self._blocked_before_dispatch('mutex', 'preflight', 'start_engine')
+
+    def test_unload_revokes_flock_wait_during_preflight(self):
+        self._blocked_before_dispatch('flock', 'preflight', 'cancel_engine_start')
+
+    def test_unload_revokes_mutex_wait_during_cancel_preflight(self):
+        self._blocked_before_dispatch('mutex', 'preflight', 'cancel_engine_start')
+
+    def test_unload_revokes_flock_wait_during_start_preflight(self):
+        self._blocked_before_dispatch('flock', 'preflight', 'start_engine')
+
+    def test_predispatch_mutex_and_flock_waits_expire_without_revocation(self):
+        for kind in ('mutex', 'flock'):
+            with self.subTest(kind=kind): self._blocked_before_dispatch(kind, 'reserve', 'start_engine', revoke=False)
+
+    def test_preflight_wait_expires_preserving_pending_marker(self):
+        self._blocked_before_dispatch('flock', 'preflight', 'start_engine', revoke=False)
+
+    def test_preflight_mutex_wait_expires_preserving_pending_marker(self):
+        self._blocked_before_dispatch('mutex', 'preflight', 'cancel_engine_start', revoke=False)
 
     def test_current_cli_process_waits_for_ui_read_without_sqlite_busy(self):
         self.command()
@@ -194,8 +337,8 @@ class SessionTests(unittest.TestCase):
     def test_revocation_after_waiting_prepost_validation_prevents_submission(self):
         inspect = self.c._engine_journal.inspect
         calls = [0]
-        def revoke_at_prepost(vin):
-            rows = inspect(vin)
+        def revoke_at_prepost(vin, **kwargs):
+            rows = inspect(vin, **kwargs)
             calls[0] += 1
             if calls[0] == 2: self.c.request_engine_revocation()
             return rows

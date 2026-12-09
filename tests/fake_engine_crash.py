@@ -19,8 +19,8 @@ def transport(route, **kw):
 c._request = transport
 if phase == 'before_reserve': die()
 reserve = c._engine_journal.reserve
-def reserve_and_die(*args):
-    result = reserve(*args)
+def reserve_and_die(*args, **kwargs):
+    result = reserve(*args, **kwargs)
     if phase == 'after_reserve': die()
     return result
 c._engine_journal.reserve = reserve_and_die
