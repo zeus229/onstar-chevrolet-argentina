@@ -1,5 +1,6 @@
 """Offline session invariants: fake transport, real SQLite and worker threads."""
 import asyncio
+import concurrent.futures
 from contextlib import closing
 import importlib.util
 from pathlib import Path
@@ -19,6 +20,7 @@ spec = importlib.util.spec_from_file_location('session_client', SOURCE)
 client = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(client)
 VIN = '1G1AA1AA1A1000001'
+OTHER_VIN = '1G1AA1AA1A1000002'
 BASE = 'f91423cc7e7ed55402769e6a261f31f1c9ddb1e5'
 
 
@@ -106,6 +108,101 @@ class SessionTests(unittest.TestCase):
                 self.journal.reconcile(VIN, self.journal.inspect(VIN)[0][0],
                     acknowledgement='VERIFIQUE PRESENCIALMENTE Y RECONCILIE LA ORDEN')
                 self.assertEqual(self.journal.estimated_session_end(VIN), 1900)
+
+    def _held_ui_read_at_success(self, action, reader_vin):
+        """Real SHARED SQLite lock, paused deterministically during SUCCESS."""
+        if action == 'cancel_engine_start': self.command(c=self.make_client())
+        c = self.make_client()
+        history, allow_success, reading, release_read, confirming = [threading.Event() for _ in range(5)]
+        transport = c._request.side_effect
+        def request(route, **kw):
+            if not kw.get('method'):
+                history.set()
+                if not allow_success.wait(4): raise AssertionError('history barrier')
+            return transport(route, **kw)
+        c._request.side_effect = request
+        confirm = c._engine_journal.confirm_provider
+        def confirmed(*args, **kw):
+            confirming.set()
+            return confirm(*args, **kw)
+        c._engine_journal.confirm_provider = confirmed
+        real_connect = sqlite3.connect
+        class HeldRead(sqlite3.Connection):
+            def execute(self, sql, parameters=()):
+                result = super().execute(sql, parameters)
+                if (threading.current_thread().name.startswith('held-ui')
+                        and sql.startswith('SELECT attempt, action')):
+                    reading.set()
+                    if not release_read.wait(4): raise AssertionError('reader barrier')
+                return result
+        with closing(real_connect(self.path)) as db:
+            self.assertEqual(db.execute('PRAGMA journal_mode').fetchone(), ('delete',))
+        with patch.object(client.sqlite3, 'connect', side_effect=lambda *a, **k:
+                real_connect(*a, **k, factory=HeldRead)), \
+                concurrent.futures.ThreadPoolExecutor(max_workers=1) as workers, \
+                concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix='held-ui') as readers:
+            worker = workers.submit(self.command, action, c)
+            try:
+                self.assertTrue(history.wait(3))
+                reader = readers.submit(self.make_client().estimated_session_end, reader_vin)
+                self.assertTrue(reading.wait(3))
+                allow_success.set()
+                self.assertTrue(confirming.wait(3))
+                # Before this fix, commit fails immediately with SQLITE_BUSY and
+                # resolved=0. The corrected writer waits BEFORE opening SQLite.
+                with self.assertRaises(concurrent.futures.TimeoutError): worker.result(timeout=0.15)
+            finally:
+                release_read.set()
+                allow_success.set()
+            reader.result(timeout=3)
+            self.assertEqual(worker.result(timeout=3), 'PROVEEDOR_CONFIRMADO_MOTOR_NO_VERIFICADO')
+        self.assertEqual(self.journal.inspect(VIN)[0][3], 2)
+        end = self.journal.estimated_session_end(VIN)
+        if action == 'start_engine': self.assertIsNotNone(end)
+        else: self.assertIsNone(end)
+        self.assertEqual(c._request.call_count, 2)  # Exactly one fake POST and one history GET.
+
+    def test_start_success_waits_for_ui_reader_same_file_across_vins_and_clients(self):
+        for reader_vin in (VIN, OTHER_VIN):
+            with self.subTest(reader_vin=reader_vin): self._held_ui_read_at_success('start_engine', reader_vin)
+
+    def test_cancel_success_waits_for_ui_reader_same_file_across_vins_and_clients(self):
+        for reader_vin in (VIN, OTHER_VIN):
+            with self.subTest(reader_vin=reader_vin): self._held_ui_read_at_success('cancel_engine_start', reader_vin)
+
+    def test_current_cli_process_waits_for_ui_read_without_sqlite_busy(self):
+        self.command()
+        code = ('import importlib.util,sys; s=importlib.util.spec_from_file_location("offline",sys.argv[1]); '
+                'm=importlib.util.module_from_spec(s); s.loader.exec_module(m); '
+                'print("ready",flush=True); print(m.EngineJournal(sys.argv[2]).inspect(sys.argv[3])[0][3])')
+        with client._journal_access(self.path, reader=True), closing(sqlite3.connect(self.path)) as db:
+            db.execute('BEGIN')
+            db.execute('SELECT * FROM attempts').fetchall()
+            child = subprocess.Popen([sys.executable, '-c', code, str(SOURCE), str(self.path), VIN],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            try:
+                self.assertEqual(child.stdout.readline().strip(), 'ready')
+                with self.assertRaises(subprocess.TimeoutExpired): child.wait(timeout=0.15)
+            except BaseException:
+                child.kill()
+                child.communicate()
+                raise
+        stdout, stderr = child.communicate(timeout=3)
+        self.assertEqual(child.returncode, 0, stderr)
+        self.assertEqual(stdout.strip(), '2')
+
+    def test_revocation_after_waiting_prepost_validation_prevents_submission(self):
+        inspect = self.c._engine_journal.inspect
+        calls = [0]
+        def revoke_at_prepost(vin):
+            rows = inspect(vin)
+            calls[0] += 1
+            if calls[0] == 2: self.c.request_engine_revocation()
+            return rows
+        self.c._engine_journal.inspect = revoke_at_prepost
+        with self.assertRaises(client.OnStarError): self.command()
+        self.c._request.assert_not_called()
+        self.assertEqual(self.journal.inspect(VIN)[0][3], 0)
 
     def test_first_uncertain_start_never_creates_session(self):
         with self.assertRaises(client.OnStarError): self.command(timeout=0)

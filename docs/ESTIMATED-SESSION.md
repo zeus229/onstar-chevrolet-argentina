@@ -12,6 +12,9 @@ Se agrega un sensor nativo HA, **Sesión de arranque estimada restante**, con ID
 segundo. Los IDs previos no cambian. No requiere helpers, servicios, dependencias
 nuevas ni consultas nuevas a OnStar. Cada tick lee **solo SQLite local**, en modo
 read-only y executor; no refresca el coordinador ni llama login, historial o comandos.
+**Read-only no significa libre de locks:** en SQLite DELETE el lector adquiere
+SHARED, que puede impedir el commit de un escritor con `timeout=0`. Se corrigió
+este defecto de la candidata `f8d5b0f` coordinando cada conexión, no cambiando SQLite.
 
 Atributos: `estimado: true`, `motor_verificado: false`, `referencia_temporal`
 (recepción de SUCCESS del proveedor, no hora física), `fin_estimado_utc` (ISO UTC),
@@ -59,6 +62,33 @@ un SUCCESS previo. Los locks VIN/flock del worker siguen serializando órdenes d
 cuentas/clientes y el cierre queda dentro de ese worker. Los ticks se serializan
 por entidad para que un resultado anterior no sobrescriba una lectura más nueva.
 No se actualiza una sesión desde el resultado de un waiter ni desde un callback viejo.
+
+### Coordinación de conexiones (corrección de f8d5b0f)
+
+Se mantiene el tick local y la lectura durable, sin caché que pueda quedar desfasada
+tras cancelación, reload, otra entrada o un worker superviviente. **Todas** las
+conexiones `_db` y del sensor se coordinan antes de abrir SQLite y hasta después de
+cerrarlo, incluida la finalización commit/rollback. Un mutex de proceso se identifica
+por la ruta real de **todo el archivo**, nunca por VIN. Así cubre cuentas/entradas
+distintas y VINs diferentes alojados en el mismo SQLite. Además, un `flock` sobre
+`<journal>.access.lock` coordina CLI y procesos de esta versión (SHARED para sensor,
+EXCLUSIVE para transacciones del journal). No manipular ni borrar manualmente este
+archivo vacío mientras haya procesos vivos: su inode es parte de la coordinación.
+
+Orden de locks: VIN/worker → archivo; el lector nunca solicita un lock VIN. La
+espera sucede antes de abrir SQLite; no se cambia `journal_mode=delete`, `timeout=0`,
+FULL, el schema/admisión base ni el tratamiento fail-closed de errores reales o de
+un acceso externo que no coopera. Una lectura UI larga retrasa el cierre durable;
+no pierde SUCCESS ni reancla el vencimiento: sigue siendo recepción de SUCCESS+900.
+Después de una posible espera en la validación pre-POST se comprueba de nuevo la
+revocación, evitando enviar si el unload/reload pidió revocar mientras se esperaba.
+
+Código anterior, CLI f914 y clientes SQLite externos **no** adquieren este nuevo
+flock. No se promete coordinación con versiones simultáneas que lo ignoran:
+**detener Core antes de administración/rollback**, como exige el contrato original.
+El rollback/upgrade secuencial exacto sigue probado; no debe hacerse sustitución en
+vivo dejando workers viejos corriendo. Las pruebas también cubren un proceso actual
+que ejecuta el mismo `EngineJournal.inspect` que utiliza la CLI.
 
 **Rollback exacto a f914:** su cliente y CLI leen el mismo journal y aceptan la tabla
 auxiliar sin cambiar versión. Una cancelación SUCCESS bajo f914 oculta cualquier
@@ -110,21 +140,28 @@ Intérprete `/usr/local/bin/python`, **Python 3.13.16**. `unittest` del proyecto
 pytest/conftest alternativos. Transporte enteramente falso, SQLite temporal real,
 threads y subprocesos reales; ningún paquete instalado ni Core compilado.
 
-- `python -m unittest discover -s tests -p test_estimated_session.py -q`: 12 passed,
+- `python -m unittest discover -s tests -p test_estimated_session.py -q`: 16 passed,
   0 failed, 0 skipped; exit 0.
-- `python -m unittest discover -s tests -q`: 112 passed, 0 failed, 0 skipped; exit 0.
+- `python -m unittest discover -s tests -q`: 116 passed, 0 failed, 0 skipped; exit 0.
 - `python scripts/check_engine_regression.py`: exit 0; incertidumbre base 2 POST
   falsos/candidata 1; rollback a base histórica con piloto inaccesible 0 POST;
   clases previas y definiciones de controles de cuatro plataformas conservadas.
 - `python scripts/check_public_files.py`: exit 0, public file checks passed.
 - `git diff --check`: exit 0.
 
-Las 12 nuevas pruebas incluyen UTC del primer SUCCESS vs login/POST/escritura
+Las 16 pruebas de sesión incluyen UTC del primer SUCCESS vs login/POST/escritura
 demorados, envío demorado sin consumir el TTL desde SUCCESS, incertidumbre inicial
 y sesión previa, cancelación y nuevo start,
 fallos atómicos de inserción/commit, rollback/upgrade real del código f914,
 restauración por nuevo proceso sin red, waiter cancelado/revocación con worker vivo,
 SQLite ausente sin creación, countdown/reload/expiración/unload y error de lectura.
+La corrección agrega cuatro pruebas: start y cancel frente a una lectura SQLite
+real retenida al recibir SUCCESS (cada una con lector de mismo VIN y de otro VIN,
+clientes separados y modo DELETE verificado), proceso CLI coordinado y revocación
+tras validación pre-POST. En ambas acciones el cierre queda en `resolved=2`, sin
+POST adicional: start conserva estimación, cancel la termina. La misma barrera se
+ejecutó cargando el cliente original de `f8d5b0f`, reproduciendo para ambas acciones
+el error y `resolved=0`; start sin estimación/cancel manteniendo la anterior.
 Las fronteras HA de estas pruebas son dobles de API; se ejecuta la lógica real de
 la entidad. **No se ejecutó `tests/ha_runtime`, no se instaló Core ni se verificó el
 registro/scheduler de HA real**, el proveedor, cancelación física ni comportamiento

@@ -40,11 +40,32 @@ CONTROLS = {
 # replacement client submit while the old worker is still submitting or polling.
 _ENGINE_LOCKS: dict[str, threading.Lock] = {}
 _ENGINE_LOCKS_GUARD = threading.Lock()
+_JOURNAL_LOCKS: dict[str, threading.Lock] = {}
+_JOURNAL_LOCKS_GUARD = threading.Lock()
 
 
 def _engine_lock_for(vin: str):
     with _ENGINE_LOCKS_GUARD:
         return _ENGINE_LOCKS.setdefault(vin, threading.Lock())
+
+
+@contextmanager
+def _journal_access(path, *, reader=False):
+    """Serialize SQLite lifetimes per FILE, not VIN (DELETE readers block commit).
+
+    The process mutex covers all clients/entries/VINs using this database. flock
+    also coordinates current-code CLI/other processes before opening SQLite.
+    Never acquire a VIN/worker lock from here: the ordering is VIN -> file only.
+    An old CLI does not honor this new lock: stop Core before CLI/rollback as before.
+    """
+    path = Path(path).resolve()
+    with _JOURNAL_LOCKS_GUARD:
+        lock = _JOURNAL_LOCKS.setdefault(str(path), threading.Lock())
+    with lock:
+        fd = os.open(str(path) + ".access.lock", os.O_CREAT | os.O_RDWR, 0o600)
+        with os.fdopen(fd, "a+b") as handle:
+            fcntl.flock(handle, fcntl.LOCK_SH if reader else fcntl.LOCK_EX)
+            yield
 
 
 class OnStarError(Exception):
@@ -103,6 +124,15 @@ class EngineJournal:
 
     @contextmanager
     def _db(self):
+        try:
+            with _journal_access(self.path):
+                with self._db_transaction() as db:
+                    yield db
+        except Exception:
+            raise OnStarError("Registro durable inaccesible o inválido; motor bloqueado") from None
+
+    @contextmanager
+    def _db_transaction(self):
         db = None
         try:
             # mode=rw: missing storage is an error, never a new empty ledger.
@@ -208,9 +238,10 @@ class EngineJournal:
         """
         vin = canonical_vin(vin)
         try:
-            # No BEGIN IMMEDIATE: the UI reader must never reserve the writer
-            # slot used by physical-command admission. Snapshot all reads together.
-            with closing(sqlite3.connect(self.path.resolve().as_uri() + "?mode=ro", uri=True, timeout=0)) as db:
+            # Read-only is NOT lock-free in DELETE mode. Hold the same per-file
+            # coordination as every writer until the connection closes.
+            with _journal_access(self.path, reader=True), closing(sqlite3.connect(
+                    self.path.resolve().as_uri() + "?mode=ro", uri=True, timeout=0)) as db:
                 db.execute("BEGIN")
                 if db.execute("PRAGMA user_version").fetchone() != (1,):
                     raise ValueError()
@@ -563,6 +594,10 @@ class OnStarClient:
                     raise OnStarError("Sesión revocada; sin envío nuevo")
                 if self._engine_journal.inspect(vin)[0] != (engine_attempt, action, None, 0):
                     raise OnStarError("Marcador durable inválido")
+                # File coordination can wait for a UI reader. Honor nonblocking
+                # unload/reload intent again after that wait, before any POST.
+                if self._engine_revoked:
+                    raise OnStarError("Sesión revocada; sin envío nuevo")
                 status, body = self._request(path, data=data, token=token, method="POST")
         else:
             status, body = self._request(path, data=data, token=token, method="POST")
