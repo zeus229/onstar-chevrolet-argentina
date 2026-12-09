@@ -3,6 +3,8 @@
 Run only by client.py in an isolated interpreter. Never log request/response data.
 The OS timer covers DNS, connect, TLS, headers and every body read, including
 HTTP error bodies. It remains armed if the owner crashes. There are no retries.
+The inherited VIN flock descriptor stays open until process exit: never LOCK_UN
+or close it early, since the owner may already be dead before this request sends.
 """
 import base64
 import json

@@ -62,8 +62,9 @@ def _engine_remaining():
 def _engine_http(url, data, headers, method):
     """A reaped child bounds DNS, headers AND trickling/error bodies.
 
-    Never cancel/abandon a future wrapping blocking I/O. The worker retains its
-    VIN/flock until this child has exited. Its own OS timer survives parent death.
+    Never cancel/abandon a future wrapping blocking I/O. Inherit the worker's
+    actual flock open-file-description, so even owner death cannot admit a new
+    command beneath this child. Its own OS timer survives parent death.
     Credentials go through the private pipe, not argv, environment or disk.
     """
     remaining = _engine_remaining()
@@ -73,7 +74,7 @@ def _engine_http(url, data, headers, method):
         [sys.executable, "-I", "-S", str(Path(__file__).with_name("engine_http.py")),
          str(_ENGINE_CONTEXT.deadline), str(ENGINE_BODY_LIMIT)],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-        close_fds=True)
+        close_fds=True, pass_fds=(_ENGINE_CONTEXT.worker_fd,))
     try:
         output, _ = child.communicate(payload, timeout=min(remaining, _engine_remaining()))
         if child.returncode != 0 or len(output) > ENGINE_BODY_LIMIT * 6 + 1024:
@@ -260,8 +261,10 @@ class EngineJournal:
                 handle.close()
             raise OnStarError("Motor bloqueado: storage inaccesible o control en curso") from None
         try:
-            yield
+            yield handle.fileno()
         finally:
+            # Close only: LOCK_UN would also unlock the helper's inherited open
+            # description after owner interruption. Last close releases the flock.
             handle.close()
 
     def inspect(self, vin, *, cancelled=None, deadline=None):
@@ -716,7 +719,10 @@ class OnStarClient:
                 timeout = min(timeout, ENGINE_MAX_BUDGET)
                 _ENGINE_CONTEXT.deadline = time.monotonic() + timeout
                 _engine_remaining()  # Zero budget cannot authenticate or POST.
-            with journal.worker(vin):
+            with journal.worker(vin) as worker_fd:
+                # Thread-local, scoped to this synchronous worker (not client or
+                # entry lifetime). CLI/reloads use the same kernel VIN exclusion.
+                _ENGINE_CONTEXT.worker_fd = worker_fd
                 # Never retain the POST/revocation gate while waiting on storage.
                 # A cancelled pre-dispatch wait cannot authenticate or send.
                 attempt = journal.reserve(vin, action, cancelled=lambda: self._engine_revoked,
@@ -739,6 +745,8 @@ class OnStarClient:
             # Never expose a transport exception, response body, VIN or request ID.
             raise OnStarError("Orden no confirmada; pudo ejecutarse y no se repitió") from None
         finally:
+            if hasattr(_ENGINE_CONTEXT, "worker_fd"):
+                del _ENGINE_CONTEXT.worker_fd
             if hasattr(_ENGINE_CONTEXT, "deadline"):
                 del _ENGINE_CONTEXT.deadline
             engine_lock.release()

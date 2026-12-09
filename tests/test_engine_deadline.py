@@ -4,12 +4,15 @@ from contextlib import closing
 import importlib.util
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import os
 from pathlib import Path
+import select
 import signal
 import sqlite3
 import subprocess
 import sys
 import tempfile
+import textwrap
 import threading
 import time
 import unittest
@@ -164,6 +167,7 @@ class LoopbackDeadlineTests(DeadlineFixture):
         with self.journal.worker(VIN):
             pass
         self.assertFalse(hasattr(client._ENGINE_CONTEXT, 'deadline'))
+        self.assertFalse(hasattr(client._ENGINE_CONTEXT, 'worker_fd'))
 
     def test_real_auth_post_poll_protocol_and_sensor_transport_unchanged(self):
         self.c._token = None
@@ -281,6 +285,136 @@ class LoopbackDeadlineTests(DeadlineFixture):
             if owner.poll() is None:
                 owner.kill()
             owner.wait()
+
+    def _owner_death_pre_post(self, release_gate):
+        # Instrument only the innocent loopback helper: gate AFTER its OS timer
+        # is armed and BEFORE urllib can connect/send. Execute the real client,
+        # Popen/pass_fds, journal and helper in separate OS processes.
+        ready = Path(self.tmp.name) / 'helper-ready'
+        gate = Path(self.tmp.name) / 'allow-post'
+        wrapper = textwrap.dedent(f'''
+            import json, os, pathlib, runpy, sys, time, urllib.request
+            original = urllib.request.OpenerDirector.open
+            def gated(self, *args, **kwargs):
+                marker = pathlib.Path({str(ready)!r})
+                pending = marker.with_suffix('.tmp')
+                pending.write_text(json.dumps([os.getpid(), float(sys.argv[1])]))
+                pending.replace(marker)
+                while not pathlib.Path({str(gate)!r}).exists():
+                    time.sleep(.01)
+                return original(self, *args, **kwargs)
+            urllib.request.OpenerDirector.open = gated
+            path = sys.argv.pop(1)
+            runpy.run_path(path, run_name='__main__')
+        ''')
+        code = textwrap.dedent(f'''
+            import importlib.util, subprocess, sys, time
+            spec = importlib.util.spec_from_file_location('offline', sys.argv[1])
+            m = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(m)
+            m.API_BASE = sys.argv[3]
+            original = subprocess.Popen
+            def instrument(args, **kwargs):
+                return original(args[:3] + ['-c', {wrapper!r}] + args[3:], **kwargs)
+            m.subprocess.Popen = instrument
+            c = m.OnStarClient('fake', 'fake', 'fake', 'fake')
+            c.configure_engine_storage(sys.argv[2])
+            c._token, c._expires = 'fake', time.monotonic() + 1000
+            c.control({VIN!r}, 'start_engine', timeout=2, engine_start_enabled=True)
+        ''')
+        self.responses = [(202, b' ' * 200, 'trickle', 0)] if release_gate else []
+        owner = subprocess.Popen([sys.executable, '-I', '-c', code,
+                                  str(SOURCE), str(self.path), self.base],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        pidfd = None
+        try:
+            wait_until = time.monotonic() + 3
+            while not ready.exists() and time.monotonic() < wait_until:
+                self.assertIsNone(owner.poll())
+                time.sleep(.01)
+            self.assertTrue(ready.exists(), 'helper did not reach PRE-POST gate')
+            helper_pid, deadline = json.loads(ready.read_text())
+            # pidfd readiness observes real process termination, not a server-side
+            # disconnect, stale PID, or the dead owner's return code.
+            pidfd = os.pidfd_open(helper_pid)
+            terminal = select.poll()
+            terminal.register(pidfd, select.POLLIN)
+            self.assertEqual(self.calls, [])
+            owner.kill()  # SIGKILL: no finally blocks or lock cleanup in owner.
+            self.assertEqual(owner.wait(timeout=2), -signal.SIGKILL)
+            self.assertFalse(terminal.poll(0))
+            attempt = self.journal.inspect(VIN)[0][0]
+            replacement = client.OnStarClient('fake', 'fake', 'fake', 'fake')
+            replacement.configure_engine_storage(self.path)
+            replacement._token, replacement._expires = 'fake', time.monotonic() + 1000
+
+            def assert_excluded():
+                self.assertFalse(terminal.poll(0))
+                with self.assertRaises(client.OnStarError):
+                    self.journal.reconcile(VIN, attempt, acknowledgement=
+                        'VERIFIQUE PRESENCIALMENTE Y RECONCILIE LA ORDEN')
+                with self.assertRaises(client.OnStarError):
+                    self.journal.recover_local(VIN)
+                with patch.object(replacement, '_request') as request:
+                    with self.assertRaises(client.OnStarError):
+                        replacement.control(VIN, 'start_engine', engine_start_enabled=True)
+                    request.assert_not_called()
+                self.assertEqual(self.journal.inspect(VIN)[0][2:], (None, 0))
+
+            assert_excluded()  # Critical old race: orphan has not POSTed yet.
+            self.assertEqual(self.calls, [])
+            if release_gate:
+                gate.touch()
+                self.assertTrue(self.entered.wait(1))
+                self.assertEqual(self.calls, [('POST', '/veh/cmd/v3/start/' + VIN)])
+                assert_excluded()  # Also excluded throughout response trickle.
+            self.assertTrue(terminal.poll(4000), 'orphan did not self-terminate')
+            self.assertLess(time.monotonic(), deadline + 1)
+            self.assertGreaterEqual(time.monotonic(), deadline - .05)
+            self.assertEqual(len(self.calls), int(release_gate))
+            if release_gate:
+                self.assertTrue(self.disconnected.wait(1))
+            # Only the helper's terminal exit permits lock acquisition. Durable
+            # uncertainty still blocks a new explicit call until reconciliation.
+            with self.journal.worker(VIN):
+                pass
+            self.journal.recover_local(VIN)
+            with self.assertRaises(client.OnStarError):
+                replacement.control(VIN, 'start_engine', engine_start_enabled=True)
+            self.assertEqual(self.journal.inspect(VIN)[0][2:], (None, 0))
+            with closing(sqlite3.connect(self.path)) as db:
+                observed, expires = db.execute(
+                    'SELECT observed_at, expires_at FROM engine_windows').fetchone()
+            self.assertGreaterEqual(expires - observed, client.ENGINE_UNCERTAINTY_WINDOW)
+            self.journal.reconcile(VIN, attempt, acknowledgement=
+                'VERIFIQUE PRESENCIALMENTE Y RECONCILIE LA ORDEN')
+            self.assertEqual(self.journal.inspect(VIN)[0][3], 1)
+            # A subsequent explicit admission sends once; even 401 cannot retry
+            # the response, authenticate again or replay the orphan's command.
+            self.responses = [(401, b'{}', '', 0)]
+            with self.assertRaises(client.OnStarAuthError):
+                replacement.control(VIN, 'start_engine', timeout=2, engine_start_enabled=True)
+            self.assertEqual(self.calls, [('POST', '/veh/cmd/v3/start/' + VIN)]
+                             * (int(release_gate) + 1))
+            self.assertEqual(len(self.journal.inspect(VIN)), 2)
+            self.assert_terminal()
+        finally:
+            if owner.poll() is None:
+                owner.kill()
+            owner.wait()
+            if pidfd is not None:
+                try:
+                    if not terminal.poll(0):
+                        signal.pidfd_send_signal(pidfd, signal.SIGKILL)
+                        terminal.poll(2000)
+                finally:
+                    os.close(pidfd)
+
+    def test_owner_killed_pre_post_orphan_retains_flock_through_late_post(self):
+        self._owner_death_pre_post(release_gate=True)
+
+    def test_owner_killed_pre_post_orphan_retains_flock_until_unsent_timeout(self):
+        self._owner_death_pre_post(release_gate=False)
 
     def test_stalled_dns_is_killed_by_child_timer_without_lookup(self):
         # Patch DNS INSIDE an isolated child: never resolve a provider hostname.
