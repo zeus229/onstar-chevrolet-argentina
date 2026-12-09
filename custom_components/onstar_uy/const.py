@@ -1,6 +1,4 @@
-"""Defaults shared by the mobile application, separate from account data."""
-import json
-from pathlib import Path
+"""Non-secret defaults; the signing key is supplied by the installation."""
 
-APP_DEFAULTS = json.loads(Path(__file__).with_name("app_client.json").read_text(encoding="utf-8"))
-APP_CLIENT_ID = APP_DEFAULTS["client_id"]
+APP_CLIENT_ID = "OMB_CVY_AND_8T0"
+APP_DEFAULTS = {"client_id": APP_CLIENT_ID, "client_secret": "", "app_version": "8.19.0"}

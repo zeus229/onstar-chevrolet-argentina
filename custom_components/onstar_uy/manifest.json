@@ -2,14 +2,14 @@
   "domain": "onstar_uy",
   "name": "OnStar Chevrolet Uruguay",
   "codeowners": [
-    "@dgg006"
+    "@zeus229"
   ],
   "config_flow": true,
-  "documentation": "https://github.com/dgg006/onstar-chevrolet-uruguay",
+  "documentation": "https://github.com/zeus229/onstar-chevrolet-uruguay",
   "integration_type": "hub",
   "iot_class": "cloud_polling",
-  "issue_tracker": "https://github.com/dgg006/onstar-chevrolet-uruguay/issues",
+  "issue_tracker": "https://github.com/zeus229/onstar-chevrolet-uruguay/issues",
   "requirements": [],
   "single_config_entry": true,
-  "version": "0.8.3"
+  "version": "0.8.4rc1"
 }

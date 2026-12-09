@@ -77,7 +77,7 @@ Integración comunitaria de Chevrolet OnStar para Home Assistant, instalable med
 
 ## Configuración del cliente móvil
 
-Los valores compartidos del cliente de myChevrolet Android **8.19.0** vienen preconfigurados en `custom_components/onstar_uy/app_client.json`. Son valores extraídos de la aplicación, separados de las credenciales de cada cuenta. Pueden cambiar entre versiones del APK y se desconoce hasta cuándo serán aceptados. Se pueden reemplazar desde **Reconfigurar → Configuración avanzada**. Consultar la [guía del cliente móvil](docs/CLAVE-CLIENTE.md).
+Esta distribución no incluye la clave de firma del cliente. Proporcionarla en **Configuración avanzada** o en el archivo privado de Home Assistant indicado en la [guía del cliente móvil](docs/CLAVE-CLIENTE.md) y en el [procedimiento de actualización](docs/RELEASE-PREFLIGHT.md).
 
 ## Funciones
 
@@ -130,7 +130,7 @@ Si la integración todavía no aparece en el catálogo de tu instancia, también
 
 1. Ir a **Ajustes → Dispositivos y servicios → Agregar integración**.
 2. Buscar **OnStar Chevrolet Uruguay**.
-3. Ingresar el correo y la contraseña de myChevrolet; no hace falta modificar la configuración avanzada.
+3. Ingresar el correo y la contraseña de myChevrolet. Proporcionar la configuración privada del cliente si todavía no está instalada.
 4. Si hay un solo vehículo, se selecciona automáticamente. Si hay varios, elegir uno de la lista.
 
 No requiere ingresar el VIN manualmente, configurar MQTT ni usar un emulador. No pide PIN: el acceso regional y los controles se comprobaron sin él. Las cuentas que exijan otro método de autenticación todavía no están verificadas. Esta versión permite una cuenta y un vehículo seleccionado por instancia.
