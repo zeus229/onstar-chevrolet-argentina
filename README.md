@@ -38,6 +38,17 @@ Utilizar únicamente en condiciones de seguridad compatibles con el manual del v
 - Cuenta de myChevrolet con vehículo asociado y plan OnStar que habilite las funciones utilizadas.
 - Configuración privada válida del cliente móvil regional. **La clave de firma no se distribuye con el proyecto** y no es la contraseña de la cuenta.
 
+### Clave del cliente myChevrolet: requisito previo
+
+**Sin una configuración válida del cliente móvil regional, la integración no puede autenticarse, aunque el usuario y la contraseña de myChevrolet sean correctos.**
+
+La clave de firma del cliente móvil es compartida por la aplicación y no está asociada a una cuenta personal ni a un vehículo específico. Por precaución, este proyecto no la distribuye, ya que no tenemos constancia de una autorización expresa de GM para redistribuirla.
+
+- **Si ya utilizás una integración regional de OnStar**, podés conservar y reutilizar tu configuración privada existente, siempre que sea válida y estés autorizado a utilizarla. No es necesario obtener una clave nueva para cada actualización.
+- **Si instalás por primera vez**, necesitás disponer de una configuración válida y autorizada del cliente móvil. Actualmente no conocemos un procedimiento oficial de GM para que los usuarios de integraciones comunitarias la obtengan. El proyecto no proporciona esa clave ni recomienda obtenerla de publicaciones de terceros cuya autorización no pueda verificarse.
+
+La configuración se guarda de forma privada en Home Assistant, mediante **Configuración avanzada** o el archivo privado descrito en la [guía del cliente móvil](docs/CLAVE-CLIENTE.md), y se conserva en futuras actualizaciones. Nunca compartas claves, contraseñas ni tokens en las incidencias del repositorio.
+
 ## Instalación
 
 [![Abrir repositorio en Home Assistant](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=zeus229&repository=onstar-chevrolet-argentina&category=integration)
