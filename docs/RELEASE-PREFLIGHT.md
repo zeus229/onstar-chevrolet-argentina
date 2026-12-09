@@ -14,6 +14,10 @@ Original MIT: `dgg006/onstar-chevrolet-uruguay` v0.8.3. Base con sensores de Die
 - Descargar la release verificada, revisar la configuración y reiniciar Core en la ventana acordada. Comparar existencia, disponibilidad e identidad de la entrada, sensores (incluidas las cuatro presiones), contador y dos botones contra el inventario previo. No editar Lovelace; comprobar que sus referencias anteriores sigan resolviendo. Si hay problemas, restaurar solo el árbol de código verificado con mandos de motor inaccesibles y volver a comprobar Core. No restaurar un estado durable anterior al envío de un comando.
 - Ningún cambio de versión, restart o verificación de frontend debe enviar una orden. La observación física de arranque y cancelación se hace por separado, con el operador y vehículo en condiciones seguras, nunca de forma desatendida.
 
+## GitHub Actions
+
+Mantener Actions deshabilitado durante la publicación inicial de `v0.8.4rc1`. Para versiones futuras, usarlo de forma selectiva: priorizar la verificación del empaquetado y del artefacto en releases, y las comprobaciones relevantes de contribuciones externas. Evitar ejecutar la misma batería que ya pasó localmente sobre el mismo cambio. Este criterio no activa Actions ni modifica el workflow actual.
+
 ## Referencias ya relevantes para el diseño
 
 - [OnStarJS](https://github.com/samrum/OnStarJS) y [OnStarJS2](https://github.com/BigThunderSR/OnStarJS) son de la misma familia; el segundo consulta el historial por GET con un límite configurable y distingue timeout de rechazo. [onstar2mqtt](https://github.com/BigThunderSR/onstar2mqtt) usa la biblioteca; no es validación independiente del protocolo regional. No portar autenticación norteamericana ni mecanismos de retry de POST.
