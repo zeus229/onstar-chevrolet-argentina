@@ -1,21 +1,21 @@
-# Piloto de motor: journal durable y admisión interna de un intento
+# Arranque remoto: journal durable y admisión interna de un intento
 
-Candidata local sobre `22971a4f8a8ca226dfb88825aeb4365965a935cd`, conservando
+**Contexto histórico:** candidata local sobre `22971a4f8a8ca226dfb88825aeb4365965a935cd`, conservando
 las entidades del fork Diego. La aprobación offline de esa base **no se extiende**
 a esta candidata. La extensión de [sesión estimada](ESTIMATED-SESSION.md), sobre
 `f91423cc7e7ed55402769e6a261f31f1c9ddb1e5`, agrega un sensor local de 15 minutos
 desde recepción de SUCCESS del proveedor, **no telemetría del motor**. Su evidencia
 actual y protocolo presencial futuro están en ese documento; la tabla final de
 este documento conserva la evidencia histórica del journal anterior.
-Revisión independiente, staging de Core real y contrato regional
-de Argentina siguen pendientes. **No autoriza despliegue, habilitación ni órdenes reales.**
+Los apartados históricos describen el estado de aquellas candidatas. RC1 se instaló y el propietario comprobó físicamente arranque y cancelación en Argentina. RC3 superó, según el informe de desarrollo, 165 pruebas offline y 9 con Core, y fue instalada desde Marketplace el 9 de diciembre de 2026; está en observación.
 
 ## Contrato final (sin armado manual por uso)
 
-- Se mantiene la habilitación explícita inicial: `remote_start_pilot is True` y
-  aceptación exacta `ACEPTO PILOTO NO VALIDADO`. Ambos botones experimentales siguen
-  deshabilitados por defecto en el registro. No se retiran entidades ni cambian IDs;
-  la extensión agrega únicamente el sensor explícitamente estimado.
+- Desde RC3, los botones se habilitan por defecto para el modelo Onix sin frase
+  de aceptación. Las deshabilitaciones expresas de la entrada y del registro
+  se conservan. No se retiran entidades ni se renombran los IDs existentes.
+- Si el historial devuelve HTTP 401, el cliente puede renovar la sesión una vez
+  y repetir únicamente el GET de la orden original dentro del mismo plazo.
 - Cada clic explícito elegible admite **internamente un solo intento** de
   `start_engine` o `cancel_engine_start`, únicamente si el journal está limpio.
   No hay botón de armado, token persistente de autorización por intento, rearme
@@ -40,7 +40,7 @@ de Argentina siguen pendientes. **No autoriza despliegue, habilitación ni órde
 - Estados retenidos de cada fila: `resolved=0` pendiente; `1` intento cerrado sin
   SUCCESS (reconciliación humana, rechazo explícito o precaución expirada);
   `2` SUCCESS inequívoco del proveedor durante el intento original. No se borran filas.
-  La tabla aditiva `engine_windows` distingue `uncertain`, `rejected` y `expired`.
+  La tabla aditiva `engine_windows` distingue `uncertain`, `rejected`, `expired` y, desde RC2, `confirmed`. Las filas históricas pueden conservar etiquetas anteriores; `attempts.resolved` determina la admisión.
   **Ninguno representa estado físico del motor.**
 - Ejecución y precaución durable son independientes. Timeout, error de red, HTTP
   ambiguo, respuesta inválida o reinicio pendiente mantienen una precaución de
@@ -61,11 +61,11 @@ de Argentina siguen pendientes. **No autoriza despliegue, habilitación ni órde
 - El journal no contiene cuenta, contraseña, token, clave, PIN ni cuerpos de respuesta.
   VIN/requestId siguen siendo privados: no publicar el journal ni su stdout.
 
-## Operación exacta (etapa futura expresamente autorizada)
+## Administración local del journal
 
 Estos comandos son **administración local sin red**, desde el checkout de esta
 candidata, con Python ya disponible. Sustituir `/config` por el config-dir correcto
-del runner autorizado. No apuntar ahora a una instalación real.
+del runner autorizado. Usar únicamente durante una intervención administrativa autorizada.
 
 ### Habilitación inicial / provisión única
 
@@ -81,11 +81,10 @@ Responder `REGISTRO NUEVO SIN ORDENES PREVIAS`. Rechaza archivos existentes; no 
 reset, force ni reparación. No borrar/renombrar un journal para repetir provisión.
 Tras fallo, dejar bloqueado e investigar. Setup no exige el journal para sensores
 o controles preexistentes: sin él se bloquea exclusivamente el piloto de motor.
-Luego, solo con todos los gates y autorización específica resueltos, habilitar el
-opt-in/aceptación y las dos entidades experimentales. Esto se hace inicialmente,
+Desde RC3, no existe frase de aceptación. Los controles se habilitan por defecto para Onix y se respetan las deshabilitaciones expresas. La provisión del journal y la compatibilidad del vehículo y plan siguen siendo necesarias. Esto se hace inicialmente,
 **no es un paso manual de armado para cada uso**.
 
-### Uso normal (no ejecutado ni autorizado aquí)
+### Uso normal
 
 Verificar las condiciones de seguridad y pulsar el botón deseado. Ese clic reserva
 y verifica el único intento; no hay otro botón previo. Si el proveedor confirma

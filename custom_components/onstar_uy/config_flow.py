@@ -149,19 +149,11 @@ class OnStarConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         errors = {}
         if user_input is not None:
             values = dict(entry.data)
-            # Enabling requires both explicit boolean opt-in and a fresh typed acknowledgement.
-            enabled = (user_input.get("remote_start_pilot") is True
-                       and user_input.get("remote_start_pilot_ack") == "ACEPTO PILOTO NO VALIDADO")
-            if user_input.get("remote_start_pilot") is True and not enabled:
-                return self.async_show_form(step_id="reconfigure", data_schema=vol.Schema({
-                    vol.Optional("remote_start_pilot", default=False): bool,
-                    vol.Optional("remote_start_pilot_ack"): str,
-                }), errors={"base": "pilot_ack_required"})
+
             # Empty optional secret fields preserve the existing value.
             values.update({key: value for key, value in user_input.items()
                            if value or key not in ("password", "client_secret")})
-            values["remote_start_pilot"] = enabled
-            values["remote_start_pilot_ack"] = "ACEPTO PILOTO NO VALIDADO" if enabled else ""
+            values.pop("remote_start_pilot_ack", None)
             try:
                 values = await self._apply_advanced(values)
                 client = self._client(values)
@@ -176,13 +168,19 @@ class OnStarConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 errors["base"] = "invalid_auth"
             except OnStarError:
                 errors["base"] = "cannot_connect"
+        if "remote_start_pilot" in entry.data:
+            enabled = {"suggested_value": entry.data["remote_start_pilot"]}
+        else:
+            from .button import remote_start_enabled
+
+            loaded = self.hass.data.get(DOMAIN, {}).get(entry.entry_id)
+            enabled = {"suggested_value": remote_start_enabled(entry.data, loaded["vehicle"])} if loaded else {}
         return self.async_show_form(step_id="reconfigure", data_schema=vol.Schema({
             vol.Optional("password"): TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD)),
             vol.Optional("scan_interval", default=entry.data.get("scan_interval", 1800)):
                 vol.All(vol.Coerce(int), vol.Range(min=300, max=86400)),
             vol.Optional("auto_refresh", default=entry.data.get("auto_refresh", True)): bool,
-            vol.Optional("remote_start_pilot", default=False): bool,
-            vol.Optional("remote_start_pilot_ack"): str,
+            vol.Optional("remote_start_pilot", description=enabled): bool,
             vol.Optional("advanced"): self._advanced_schema(await self._form_configuration(entry.data)),
         }), errors=errors)
 

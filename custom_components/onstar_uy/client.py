@@ -70,11 +70,12 @@ def _engine_http(url, data, headers, method):
     remaining = _engine_remaining()
     payload = json.dumps({"url": url, "data": None if data is None else _b64(data),
                           "headers": headers, "method": method}).encode()
+    worker_fd = getattr(_ENGINE_CONTEXT, "worker_fd", None)
     child = subprocess.Popen(
         [sys.executable, "-I", "-S", str(Path(__file__).with_name("engine_http.py")),
          str(_ENGINE_CONTEXT.deadline), str(ENGINE_BODY_LIMIT)],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-        close_fds=True, pass_fds=(_ENGINE_CONTEXT.worker_fd,))
+        close_fds=True, pass_fds=() if worker_fd is None else (worker_fd,))
     try:
         output, _ = child.communicate(payload, timeout=min(remaining, _engine_remaining()))
         if child.returncode != 0 or len(output) > ENGINE_BODY_LIMIT * 6 + 1024:
@@ -379,6 +380,9 @@ class EngineJournal:
             if db.execute("UPDATE attempts SET resolved=2 WHERE vin=? AND attempt=? AND resolved=0 "
                           "AND request_id IS NOT NULL", (vin, attempt)).rowcount != 1:
                 raise ValueError()
+            # This window no longer blocks admission once the attempt is resolved.
+            # Keep its original timestamps as history, but record the terminal outcome.
+            db.execute("UPDATE engine_windows SET outcome='confirmed' WHERE attempt=?", (attempt,))
             db.execute("CREATE TABLE IF NOT EXISTS estimated_sessions ("
                        "attempt TEXT PRIMARY KEY NOT NULL, ends_at REAL NOT NULL)")
             if estimated_end is not None:
@@ -560,6 +564,7 @@ class OnStarClient:
         self._client_secret_loader = client_secret_loader
         self._token = None
         self._expires = 0.0
+        self._login_lock = threading.RLock()
         self._last_refresh = float("-inf")
         self._refresh_result = None
         self._engine_gate = threading.RLock()
@@ -643,7 +648,33 @@ class OnStarClient:
         except (OSError, urllib.error.URLError):
             raise OnStarError("No se pudo conectar con el servidor regional de OnStar") from None
 
+    @contextmanager
+    def _login_access(self):
+        if getattr(_ENGINE_CONTEXT, "deadline", None) is None:
+            acquired = self._login_lock.acquire()
+        else:
+            acquired = self._login_lock.acquire(timeout=_engine_remaining())
+        if not acquired:
+            raise OnStarError("Tiempo agotado esperando la autenticación de OnStar")
+        try:
+            if getattr(_ENGINE_CONTEXT, "deadline", None) is not None:
+                _engine_remaining()
+            yield
+        finally:
+            self._login_lock.release()
+
+    def _session_token(self, rejected=None):
+        with self._login_access():
+            # Another executor may already have renewed the rejected token.
+            if not self._token or self._token == rejected or time.monotonic() >= self._expires:
+                self.login()
+            return self._token
+
     def login(self) -> dict:
+        with self._login_access():
+            return self._login()
+
+    def _login(self) -> dict:
         signing_key = self._client_secret_loader() if self._client_secret_loader else self.client_secret
         payload = {
             "scope": SCOPE, "device_id": self.device_id, "client_id": self.client_id,
@@ -675,13 +706,11 @@ class OnStarClient:
         return self._json_request(path)
 
     def _json_request(self, path: str, method: str | None = None, data: bytes | None = None) -> dict:
-        if not self._token or time.monotonic() >= self._expires:
-            self.login()
+        token = self._session_token()
         options = {"method": method, "data": data if data is not None else b""} if method == "POST" else {}
-        status, body = self._request(path, token=self._token, **options)
+        status, body = self._request(path, token=token, **options)
         if status == 401:
-            self.login()
-            status, body = self._request(path, token=self._token, **options)
+            status, body = self._request(path, token=self._session_token(rejected=token), **options)
         if status not in (200, 202):
             raise OnStarError(f"Consulta OnStar rechazada (HTTP {status})")
         try:
@@ -767,11 +796,9 @@ class OnStarClient:
             raise OnStarError("Sesión revocada; sin envío nuevo")
         if engine:
             _engine_remaining()
-        if not self._token or time.monotonic() >= self._expires:
-            self.login()
+        token = self._session_token()
         if engine:
             _engine_remaining()
-        token = self._token
         command, payload = CONTROLS[action]
         path = "/veh/cmd/v3/" + command + "/" + urllib.parse.quote(vin, safe="")
         data = json.dumps(payload).encode() if payload is not None else b""
@@ -825,11 +852,26 @@ class OnStarClient:
         except (ValueError, KeyError, TypeError):
             raise OnStarError("Orden enviada sin confirmación válida; no se repitió") from None
         path = "/veh/cmd/v3/history/" + command + "/requests/" + urllib.parse.quote(request_id, safe="")
-        deadline = _ENGINE_CONTEXT.deadline if engine else time.monotonic() + timeout
+        if engine:
+            return self._poll_control(path, token, interval, vin, action, engine_attempt)
+        _ENGINE_CONTEXT.deadline = time.monotonic() + timeout
+        try:
+            return self._poll_control(path, token, interval, vin, action, None)
+        finally:
+            del _ENGINE_CONTEXT.deadline
+
+    def _poll_control(self, path, token, interval, vin, action, engine_attempt):
+        """Poll only the original order; renew once within the same deadline."""
+        engine = engine_attempt is not None
+        deadline = _ENGINE_CONTEXT.deadline
+        renewed = False
         while time.monotonic() < deadline:
             status, body = self._request(path, token=token)
-            if engine:
-                _engine_remaining()
+            _engine_remaining()
+            if status == 401 and not renewed:
+                renewed = True
+                token = self._session_token(rejected=token)
+                continue
             if status in (401, 403):
                 self._token = None
                 raise OnStarAuthError("Autenticación requerida; no se repitió la orden")

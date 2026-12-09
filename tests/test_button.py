@@ -76,19 +76,19 @@ class ButtonTests(unittest.IsolatedAsyncioTestCase):
 
             start = module.OnStarControlButton(state, 'start_engine', 'Arranque', '')
             cancel = module.OnStarControlButton(state, 'cancel_engine_start', 'Cancelar', '')
-            enabled = {'remote_start_pilot': True,
-                       'remote_start_pilot_ack': 'ACEPTO PILOTO NO VALIDADO'}
+            enabled = {'remote_start_pilot': True}
+            self.assertTrue(module.remote_start_enabled({}, {'model': 'Chevrolet Onix Premier'}))
+            self.assertFalse(module.remote_start_enabled({'remote_start_pilot': False}, {'model': 'Onix'}))
+            self.assertFalse(module.remote_start_enabled({}, {'model': 'Unknown'}))
             result = 'PROVEEDOR_CONFIRMADO_MOTOR_NO_VERIFICADO'
             executor = AsyncMock(return_value=result)
             for control in (start, cancel):
                 self.assertFalse(control._attr_entity_registry_enabled_default)
                 control.hass = types.SimpleNamespace(async_add_executor_job=executor)
                 control.async_write_ha_state = Mock()
-                # Persisted entity registry enablement cannot bypass entry opt-in.
+                # Persisted entity registry enablement cannot bypass explicit opt-out.
                 control._attr_entity_registry_enabled_default = True
-                for data in ({}, {'remote_start_pilot': True},
-                             {'remote_start_pilot': 'true', 'remote_start_pilot_ack': enabled['remote_start_pilot_ack']},
-                             {'remote_start_pilot': False, 'remote_start_pilot_ack': enabled['remote_start_pilot_ack']}):
+                for data in ({}, {'remote_start_pilot': 'true'}, {'remote_start_pilot': False}):
                     state['entry'].data = data
                     self.assertFalse(control.available)
                     with self.assertRaisesRegex(RuntimeError, 'deshabilitado'):

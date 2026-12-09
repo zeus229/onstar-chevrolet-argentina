@@ -2,19 +2,19 @@
   "config": {
     "step": {
       "user": {
-        "title": "Conectar cuenta",
-        "description": "Probada en Uruguay; otros países de Latinoamérica no están verificados. Los valores del cliente vienen preconfigurados.",
+        "title": "Conectar cuenta a OnStar Chevrolet Argentina",
+        "description": "Ingresá el correo y la contraseña de tu cuenta myChevrolet. El servicio regional de OnStar también requiere una clave de firma del cliente móvil, que no viene incluida. Ingresala en Configuración avanzada o usá el archivo privado onstar_uy_private.json junto a configuration.yaml.",
         "data": {
-          "username": "Correo",
-          "password": "Contraseña"
+          "username": "Correo de myChevrolet",
+          "password": "Contraseña de myChevrolet"
         },
         "sections": {
           "advanced": {
             "name": "Configuración avanzada",
-            "description": "Cliente de la app. Al cambiar el identificador, ingresá también su clave correspondiente. Dejar la clave vacía conserva la actual.",
+            "description": "Usá el identificador, la clave de firma y la versión del mismo cliente móvil de myChevrolet. Si ya configuraste una clave válida en el archivo privado, podés dejar este campo vacío. Si cambiás el identificador, ingresá su clave correspondiente.",
             "data": {
               "client_id": "Identificador del cliente",
-              "client_secret": "Clave de la aplicación",
+              "client_secret": "Clave de firma del cliente móvil",
               "app_version": "Versión de la aplicación"
             }
           }
@@ -22,7 +22,7 @@
       },
       "select_vehicle": {
         "title": "Elegir vehículo",
-        "description": "Elegí el vehículo que querés agregar.",
+        "description": "Elegí el vehículo de tu cuenta myChevrolet que querés agregar.",
         "data": {
           "vin": "Vehículo"
         }
@@ -34,36 +34,35 @@
           "password": "Nueva contraseña",
           "scan_interval": "Intervalo de consulta (segundos)",
           "auto_refresh": "Solicitar datos nuevos automáticamente",
-          "remote_start_pilot": "Habilitar piloto de arranque remoto (sin validar en Argentina)",
-          "remote_start_pilot_ack": "Escribí ACEPTO PILOTO NO VALIDADO para habilitarlo"
+          "remote_start_pilot": "Habilitar el arranque remoto (requiere vehículo y plan compatibles)"
         },
         "sections": {
           "advanced": {
             "name": "Configuración avanzada",
-            "description": "Cliente de la app. Al cambiar el identificador, ingresá también su clave correspondiente. Dejar la clave vacía conserva la actual.",
+            "description": "Usá el identificador, la clave de firma y la versión del mismo cliente móvil de myChevrolet. Si dejás la clave vacía, se conserva la configuración actual. Si cambiás el identificador, ingresá su clave correspondiente.",
             "data": {
               "client_id": "Identificador del cliente",
-              "client_secret": "Clave de la aplicación",
+              "client_secret": "Clave de firma del cliente móvil",
               "app_version": "Versión de la aplicación"
             }
           }
         }
       },
       "reauth_confirm": {
-        "title": "Volver a autenticar OnStar",
-        "description": "Ingresá la contraseña actual de tu cuenta myChevrolet.",
+        "title": "Volver a conectar OnStar Chevrolet Argentina",
+        "description": "Ingresá la contraseña actual de tu cuenta myChevrolet. Para corregir la clave de firma del cliente móvil, usá Reconfigurar.",
         "data": {
           "password": "Contraseña"
         }
       }
     },
     "error": {
-      "pilot_ack_required": "Para habilitar el piloto, escribí exactamente ACEPTO PILOTO NO VALIDADO. No se verificó el contrato regional ni el estado físico del motor.",
-      "cannot_connect": "No se pudo acceder a OnStar. Revisá las credenciales y la conexión. Los cambios no se guardaron.",
+
+      "cannot_connect": "No se pudo acceder al servicio regional de OnStar. Revisá la conexión y volvé a intentar. No se guardaron cambios.",
       "select_vehicle": "Elegí un vehículo de esta cuenta.",
-      "no_vehicles": "La cuenta no devolvió vehículos disponibles.",
-      "client_key_error": "Revisá la pareja de identificador y clave y la versión. Si cambiás el identificador, completá también su clave.",
-      "invalid_auth": "OnStar rechazó las credenciales. Comprobá la contraseña."
+      "no_vehicles": "OnStar no devolvió vehículos disponibles para esta cuenta de myChevrolet.",
+      "client_key_error": "Falta la clave de firma del cliente móvil o su configuración no es válida. Revisá que el identificador, la clave y la versión correspondan al mismo cliente móvil. Usá Configuración avanzada o revisá onstar_uy_private.json.",
+      "invalid_auth": "OnStar rechazó la autenticación. Revisá los datos de tu cuenta myChevrolet."
     },
     "abort": {
       "single_instance_allowed": "Esta versión admite una cuenta.",

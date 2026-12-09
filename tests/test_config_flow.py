@@ -127,7 +127,7 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_failed_reconfigure_preserves_entry(self):
         values = {'username':'test@example.invalid','password':'test-password','device_id':'test-device',
-                  'client_id':'test-app-id','vin':'FAKE-VEHICLE-A'}
+                  'client_id':'test-app-id','vin':'FAKE-VEHICLE-A','remote_start_pilot':False}
         self.flow.entry = types.SimpleNamespace(data=dict(values))
         def reject(*args):
             raise RuntimeError('Generic failure')
@@ -185,21 +185,14 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
         result = await self.flow.async_step_user({'username':'test@example.invalid','password':'bad'})
         self.assertEqual(result['errors'], {'base':'invalid_auth'})
 
-    async def test_pilot_requires_explicit_opt_in_and_exact_fresh_ack(self):
+    async def test_remote_start_accepts_toggle_and_preserves_explicit_disable(self):
         self.flow.entry = types.SimpleNamespace(data={'username':'test@example.invalid', 'password':'fake',
             'device_id':'fake', 'client_id':'test-app-id', 'vin':'FAKE-VEHICLE-A'})
         self.vehicles = [{'vin':'FAKE-VEHICLE-A'}]
-        for ack in ('', 'acepto piloto no validado', True):
-            result = await self.flow.async_step_reconfigure({'remote_start_pilot':True, 'remote_start_pilot_ack':ack})
-            self.assertEqual(result['errors'], {'base':'pilot_ack_required'})
-            self.assertFalse(hasattr(self.flow, 'saved_updates'))
-        self.flow.hass.async_add_executor_job.assert_not_awaited()
-        result = await self.flow.async_step_reconfigure({'remote_start_pilot':True,
-            'remote_start_pilot_ack':'ACEPTO PILOTO NO VALIDADO'})
+        result = await self.flow.async_step_reconfigure({'remote_start_pilot':True})
         self.assertEqual(result['reason'], 'reconfigure_successful')
         self.assertIs(self.flow.saved_updates['remote_start_pilot'], True)
-        self.flow.entry.data.update(self.flow.saved_updates)
-        # An unrelated reconfiguration without a new opt-in disables the pilot.
+        self.flow.entry.data.update(self.flow.saved_updates, remote_start_pilot=False)
         await self.flow.async_step_reconfigure({})
         self.assertIs(self.flow.saved_updates['remote_start_pilot'], False)
-        self.assertEqual(self.flow.saved_updates['remote_start_pilot_ack'], '')
+        self.assertNotIn('remote_start_pilot_ack', self.flow.saved_updates)

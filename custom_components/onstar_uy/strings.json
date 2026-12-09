@@ -2,19 +2,19 @@
   "config": {
     "step": {
       "user": {
-        "title": "Connect account",
-        "description": "Tested in Uruguay. Other Latin American countries are unverified. Application defaults are provided.",
+        "title": "Connect an account to OnStar Chevrolet Argentina",
+        "description": "Enter your myChevrolet account email and password. The regional OnStar service also requires a mobile client signing key, which is not included. Enter it under Advanced configuration or use the private onstar_uy_private.json file next to configuration.yaml.",
         "data": {
-          "username": "Email",
-          "password": "Password"
+          "username": "myChevrolet email",
+          "password": "myChevrolet password"
         },
         "sections": {
           "advanced": {
             "name": "Advanced configuration",
-            "description": "Use the client ID and signing key from the same app version. A blank key preserves the current value.",
+            "description": "Use the client ID, signing key, and app version for the same myChevrolet mobile client. If a valid key is already configured in the private file, leave this field blank. If you change the client ID, enter its matching key.",
             "data": {
               "client_id": "Client ID",
-              "client_secret": "Application signing key",
+              "client_secret": "Mobile client signing key",
               "app_version": "Application version"
             }
           }
@@ -22,7 +22,7 @@
       },
       "select_vehicle": {
         "title": "Choose vehicle",
-        "description": "Select the vehicle to add.",
+        "description": "Select the vehicle to add from your myChevrolet account.",
         "data": {
           "vin": "Vehicle"
         }
@@ -34,36 +34,35 @@
           "password": "New password",
           "scan_interval": "Polling interval (seconds)",
           "auto_refresh": "Request fresh vehicle data automatically",
-          "remote_start_pilot": "Enable remote start pilot (unverified in Argentina)",
-          "remote_start_pilot_ack": "Type ACEPTO PILOTO NO VALIDADO to enable"
+          "remote_start_pilot": "Enable remote start (requires a compatible vehicle and plan)"
         },
         "sections": {
           "advanced": {
             "name": "Advanced configuration",
-            "description": "Use the client ID and signing key from the same app version. A blank key preserves the current value.",
+            "description": "Use the client ID, signing key, and app version for the same myChevrolet mobile client. Leave the key blank to keep the current configuration. If you change the client ID, enter its matching key.",
             "data": {
               "client_id": "Client ID",
-              "client_secret": "Application signing key",
+              "client_secret": "Mobile client signing key",
               "app_version": "Application version"
             }
           }
         }
       },
       "reauth_confirm": {
-        "title": "Reauthenticate OnStar",
-        "description": "Enter the current password for your myChevrolet account.",
+        "title": "Reconnect OnStar Chevrolet Argentina",
+        "description": "Enter the current password for your myChevrolet account. To fix the mobile client signing key, use Reconfigure.",
         "data": {
           "password": "Password"
         }
       }
     },
     "error": {
-      "pilot_ack_required": "To enable, type exactly ACEPTO PILOTO NO VALIDADO. Regional API compatibility and physical engine state are unverified.",
-      "cannot_connect": "Cannot connect to OnStar. Check credentials and connectivity. Changes were not saved.",
+
+      "cannot_connect": "Could not connect to the regional OnStar service. Check your connection and try again. No changes were saved.",
       "select_vehicle": "Select a vehicle from this account.",
-      "no_vehicles": "No available vehicles were returned.",
-      "client_key_error": "Check the client ID, matching signing key and app version. A changed client ID requires its corresponding key.",
-      "invalid_auth": "OnStar rejected the credentials. Check your password."
+      "no_vehicles": "OnStar returned no available vehicles for this myChevrolet account.",
+      "client_key_error": "The mobile client signing key is missing or its configuration is invalid. Check that the client ID, key, and app version match. Use Advanced configuration or check onstar_uy_private.json.",
+      "invalid_auth": "OnStar rejected authentication. Check your myChevrolet account details."
     },
     "abort": {
       "single_instance_allowed": "Only one account is supported.",

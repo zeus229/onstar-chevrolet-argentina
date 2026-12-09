@@ -4,11 +4,12 @@ import tempfile
 import threading
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from custom_components.onstar_uy.button import OnStarControlButton, REMOTE_START_ACK
+from homeassistant.helpers import device_registry as dr, entity_registry as er
+from custom_components.onstar_uy.button import OnStarControlButton, async_setup_entry
 from custom_components.onstar_uy.client import OnStarAuthError, OnStarError
 
 
@@ -18,8 +19,7 @@ class EngineButtonRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.hass = HomeAssistant(self.tmp.name)
         self.lock = asyncio.Lock()
         self.client = Mock()
-        self.entry = SimpleNamespace(data={'remote_start_pilot': True,
-            'remote_start_pilot_ack': REMOTE_START_ACK}, async_start_reauth=Mock())
+        self.entry = SimpleNamespace(data={'remote_start_pilot': True}, async_start_reauth=Mock())
         self.button = OnStarControlButton({'client': self.client, 'entry': self.entry,
             'vin': '1G1AA1AA1A1000001', 'control_lock': self.lock},
             'start_engine', 'Fake engine', 'mdi:engine')
@@ -29,6 +29,35 @@ class EngineButtonRuntimeTests(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         await self.hass.async_stop()
         self.tmp.cleanup()
+
+    async def test_registry_upgrade_preserves_ids_and_user_disable(self):
+        vin = '1G1AA1AA1A1000001'
+        self.entry.entry_id = 'test-entry'
+        self.entry.data = {}
+        self.hass.data['onstar_uy'] = {self.entry.entry_id: {
+            'vehicle': {'model': 'Onix'}, 'vin': vin, 'client': self.client,
+            'entry': self.entry, 'control_lock': self.lock, 'coordinator': Mock(), 'state': {},
+        }}
+        devices = self.hass.data[dr.DATA_REGISTRY] = dr.DeviceRegistry(self.hass)
+        await devices.async_load()
+        self.hass.config_entries = SimpleNamespace(async_wait_initialized=AsyncMock(),
+                                                   async_get_entry=Mock(return_value=None))
+        registry = er.async_get(self.hass)
+        await registry.async_load()
+        start = registry.async_get_or_create('button', 'onstar_uy', vin + '_control_start_engine',
+            suggested_object_id='auto_onix_arranque_remoto_experimental',
+            disabled_by=er.RegistryEntryDisabler.INTEGRATION)
+        stop = registry.async_get_or_create('button', 'onstar_uy', vin + '_control_cancel_engine_start',
+            suggested_object_id='auto_onix_cancelar_arranque_remoto_experimental',
+            disabled_by=er.RegistryEntryDisabler.USER)
+        added = Mock()
+        await async_setup_entry(self.hass, self.entry, added)
+        self.assertIsNone(registry.async_get(start.entity_id).disabled_by)
+        self.assertEqual(registry.async_get(stop.entity_id).disabled_by, er.RegistryEntryDisabler.USER)
+        by_uid = {entity.unique_id: entity for entity in added.call_args.args[0]}
+        self.assertEqual(by_uid[start.unique_id].name, 'Arranque remoto')
+        self.assertEqual(by_uid[stop.unique_id].name, 'Cancelar arranque remoto')
+        self.client.control.assert_not_called()
 
     async def cancellation(self, owner, fail=False):
         entered, release = threading.Event(), threading.Event()

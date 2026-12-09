@@ -1,4 +1,4 @@
-# OnStar Chevrolet Uruguay — instrucciones de mantenimiento
+# OnStar Chevrolet Argentina — instrucciones de mantenimiento
 
 - Integración comunitaria MIT, derivada de `dgg006/onstar-chevrolet-uruguay` v0.8.3 y `dcupaiolo/onstar-chevrolet-uruguay` v0.8.3-diego.1. Mantener licencia y atribución. La referencia de Diego no equivale a los archivos cargados tras una instalación manual.
 - Mantener `onstar_uy`, los IDs y plataformas existentes, la configuración de entrada y el flujo regional. No guardar credenciales ni datos del vehículo en el repositorio. La clave del cliente debe existir solo en la configuración privada de HA, fuera de `custom_components/onstar_uy`.
@@ -6,3 +6,5 @@
 - Probar cambios solo con transporte falso. Suite base: `python -B -m unittest discover -s tests -q`; con Core instalado, `python -B -m unittest discover -s tests/ha_runtime -v`. No conectar a OnStar, disparar controles o cambiar Lovelace para probar el código. Revisión independiente del SHA exacto antes de instalar cambios de control.
 - Publicación: auditar las refs y sus ancestros completos, no solo el árbol final. `python scripts/audit_release_history.py <refs>` lista categorías y rutas para revisar; resolver todos los hallazgos y no publicar los historiales de trabajo ni kits privados. Mantener `hacs.json` y `manifest.json` coherentes; revisar el artefacto que realmente descargará HACS.
 - Actualizar in situ sin quitar/recrear la entrada. Antes de descargar, respaldar el árbol activo, los datos persistentes y la configuración privada; no restaurar datos persistentes viejos para intentar resolver una orden incierta. Validar IDs y lecturas tras reiniciar, sin pulsar controles. El rollback de código no cancela órdenes ya enviadas.
+
+- RC3 instalada desde Marketplace el 9 de diciembre de 2026, en observación de uso. Mantener arranque habilitado por defecto para Onix y respetar deshabilitaciones expresas; no reintroducir aceptación experimental. No publicar una versión estable hasta confirmar la observación con el propietario.
