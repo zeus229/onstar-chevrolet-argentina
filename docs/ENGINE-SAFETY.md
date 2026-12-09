@@ -21,10 +21,10 @@ de Argentina siguen pendientes. **No autoriza despliegue, habilitación ni órde
   No hay botón de armado, token persistente de autorización por intento, rearme
   programado ni reenvío. Solo otro clic explícito puede iniciar otro intento.
 - El cliente nuevo no hereda admisiones. Unload/reload revoca el cliente viejo,
-  aun si falla unload; revocación y entrada al POST se serializan por mutex. Si
-  gana revocación, no hay POST; si el POST ya empezó, reload espera en executor
-  hasta su timeout HTTP, sin bloquear el event loop. Un worker ya enviado puede
-  terminar su polling: revocar no cancela una orden recibida por el proveedor.
+  aun si falla unload; revocación y admisión al POST se serializan por mutex. Si
+  gana revocación, no hay POST; si ya cruzó la admisión, el worker puede terminar
+  bajo su mutex/flock, pero reload **no espera al transporte**. Revocar no cancela
+  una orden recibida por el proveedor ni habilita otro envío bajo ese worker.
 - VIN canónico: strip + mayúsculas y 17 caracteres ASCII de VIN, sin I/O/Q. Se
   rechazan aliases/escapes. Cuenta y cliente no particionan el bloqueo de una unidad.
   Otros VIN tienen exclusión independiente.
@@ -44,8 +44,10 @@ de Argentina siguen pendientes. **No autoriza despliegue, habilitación ni órde
   **Ninguno representa estado físico del motor.**
 - Ejecución y precaución durable son independientes. Timeout, error de red, HTTP
   ambiguo, respuesta inválida o reinicio pendiente mantienen una precaución de
-  **30 minutos**, contada desde reserva y, si se puede persistir, desde el último
-  resultado incierto del worker. No bloquean indefinidamente esperando un humano.
+  **180 s de presupuesto máximo más 30 minutos**, persistida desde antes del POST,
+  y renovada conservadoramente cuando se puede persistir. La cobertura no depende
+  del cleanup del worker ni se reduce si el caller pide un timeout más corto.
+  No bloquean indefinidamente esperando un humano.
   Expirar sólo cierra localmente el intento; jamás manda start/cancel ni reenvía.
   Un worker vivo conserva mutex/flock incluso si esa ventana ya venció.
 - HTTP 400/401/403/404/422 **sin requestId**, o historial original `FAILED`, cierran
@@ -174,7 +176,10 @@ Revisión independiente del SHA final la gestiona el coordinador por separado.
 No hubo red OnStar, credenciales reales, VM, staging paralelo, producción ni push.
 No se ejecutó `tests/ha_runtime` ni se afirma compatibilidad del runtime/proveedor.
 
-## Corrección de recuperación temporal (candidata local sobre `7e3375d`)
+## Corrección de recuperación temporal (histórica, candidata sobre `7e3375d`)
+
+El transporte y su timeout descritos aquí quedaron sustituidos por la corrección
+P1 del apartado siguiente; esta evidencia no acredita un deadline extremo a extremo.
 
 Se conserva SQLite como fuente única de admisión: ya ofrece `synchronous=FULL`,
 commit + lectura independiente, validación y flock entre procesos. Migrar a HA
@@ -227,3 +232,68 @@ IDs, rutas regionales start/cancelStart y contador confirmado. Todos los transpo
 son ficticios; no son prueba de vehículo, comportamiento del proveedor, corte de
 energía, HA runtime ni instalación. La revisión independiente del SHA exacto y los
 gates presenciales/productivos siguen a cargo del coordinador; no hubo push.
+
+## P1: deadline único extremo a extremo (candidata sobre `315c242`)
+
+El motor fija **un deadline monotónico de hasta 180 s antes de reservar**, compartido
+por storage, autenticación, POST, GETs y sleeps; no comienza de nuevo después del
+POST. Un presupuesto cero no autentica, reserva ni envía. Los waits del journal
+usan el menor entre su límite local y el tiempo restante; SQLite comprueba también
+el presupuesto durante su ejecución. Se mantiene un único POST, sin retry, cambio
+de ruta ni autenticación posterior a un resultado incierto.
+
+El transporte de motor usa `engine_http.py`, un intérprete stdlib aislado por
+request, con credenciales exclusivamente por pipe privado. El propietario espera
+el resultado terminal y, al agotar presupuesto, mata y **recolecta el proceso antes
+de soltar mutex/flock**. No abandona un future con un thread HTTP vivo. Un timer OS
+`ITIMER_REAL` armado en el hijo cubre DNS, connect/TLS, headers, cuerpo normal y de
+error, incluso slow trickle; sigue vigente si muere el propietario. El hijo vuelve
+a comprobar el deadline antes de conectar. No sigue redirects y limita cada cuerpo
+a 1 MiB, con y sin Content-Length, también para errores. No transporta stdout/stderr
+privados a logs públicos. El transporte urllib de sensores/otros controles no cambia.
+
+Se eligió un subproceso terminable en lugar de envolver urllib con un timeout de
+future o depender del resolver threaded de aiohttp: permite un límite real también
+para DNS, funciona sin HA y no añade dependencias/metadata. Requiere Python/Linux
+con señales POSIX, ya exigido por flock; si faltan, falla cerrado antes de HTTP.
+El spawn y su coste cuentan contra el mismo deadline. Como cualquier timeout de
+software, no ofrece tiempo real duro frente a suspensión del host, scheduling
+indefinido o filesystem/kernel bloqueado: no se simula terminar un worker en esos
+casos ni se libera su exclusión. El storage y la clave privada deben seguir en
+filesystem local sano; no se prueba hardware/fsync ni cortes eléctricos.
+
+La reserva y la renovación pre-POST persisten **180 + 1800 s** aunque el caller pida
+menos. Así un crash sin cleanup no consume la precaución durante la vida máxima del
+transporte. Ventanas antiguas más cortas se extienden antes de expirar; timestamps
+legados ausentes empiezan una ventana completa. La expiración requiere reloj UTC
+confiable; un salto hacia delante o restaurar datos viejos no son amenazas resueltas.
+Expirar nunca envía. El gate de revocación ya no retiene red; los locks de worker
+siguen excluyendo nuevos clientes y reconciliación. Cancelar caller u owner HA no
+libera admisión mientras corre su executor; se conserva CancelledError y HAError.
+
+Pruebas nuevas: `test_engine_deadline.py` usa fakes y HTTP **sólo 127.0.0.1**;
+comprueba deadline compartido, auth lenta, slow trickle normal/error, DNS falso
+bloqueado, oversize normal/error con/sin longitud, cero redirects, proceso terminal,
+revocación sin espera HTTP y timer del hijo sin cleanup del padre. Las pruebas de
+crash previas siguen cubriendo las fronteras durables. El CLI de regresión conserva
+la reproducción de dos POST antiguos frente a un solo POST candidato tras resultado
+incierto y ahora exige cero POST con presupuesto cero. `tests/ha_runtime` comprueba
+cancelación del caller y del owner en executor de HA real, HAError y reauth con
+transporte falso. Nada de esto verifica el proveedor, vehículo, HAOS o instalación.
+
+Evidencia local ejecutada (sin OnStar, secretos reales, producción ni push):
+
+| Intérprete y comando | Exit | Resultado |
+|---|---:|---|
+| `/usr/local/bin/python` 3.13.16: `-B -m unittest discover -s tests -q` | 0 | 159 tests OK (145 regresiones conservadas + 14 nuevas) |
+| `/workspace/onstar-ha-2026.12-venv/bin/python` 3.14.8: `-B -m unittest discover -s tests -q` | 0 | 159 tests OK |
+| Mismo Python, HA Core 2026.12.1: `-B -m unittest discover -s tests/ha_runtime -v` | 0 | 8 tests OK (2 previas + 6 nuevas) |
+| `python -B scripts/check_engine_regression.py` | 0 | 0 POST sin presupuesto; base 2/candidata 1 POST falso incierto; rollback restringido 0 POST |
+| `python -B scripts/check_public_files.py` y `git diff --check` | 0 | Sin hallazgos automáticos ni whitespace errors |
+
+El runtime HA disponible incluye aiohttp 3.14.5, no utilizado por este transporte.
+La suite de stubs bajo Python 3.14 emite dos avisos de slow callback; sin fallos.
+Se corrigió además el log de excepción tardía de `asyncio.shield` en Python 3.14
+usando una espera que no propaga cancelación al trabajo propietario; una prueba HA
+comprueba ausencia de excepción sin manejar. El candidato requiere revisión
+independiente del SHA exacto antes de cualquier instalación/uso físico.

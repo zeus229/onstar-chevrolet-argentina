@@ -41,15 +41,22 @@ class RecoveryTests(unittest.TestCase):
 
     def pending(self, responses=((202, '{"requestId":"fake/id"}'),)):
         c = self.make_client(responses)
-        with self.assertRaises(client.OnStarError):
-            self.command(c, timeout=0)
+        clock = [time.monotonic()]
+        remember = c._engine_journal.remember_request
+        def exhaust(*args):
+            remember(*args)
+            clock[0] += client.ENGINE_MAX_BUDGET + 1
+        with patch.object(c._engine_journal, 'remember_request', side_effect=exhaust), \
+                patch.object(client.time, 'monotonic', side_effect=lambda: clock[0]):
+            with self.assertRaises(client.OnStarError):
+                self.command(c)
         return c
 
     def test_timeout_restart_offline_expiration_no_replay_then_explicit_cancel(self):
         c = self.pending()
         attempt = self.journal.inspect(VIN)[0][0]
         replacement = self.make_client()
-        self.now += client.ENGINE_PRECAUTION - 1
+        self.now += client.ENGINE_UNCERTAINTY_WINDOW - 1
         with self.assertRaises(client.OnStarError):
             self.command(replacement, 'cancel_engine_start')
         replacement._request.assert_not_called()
@@ -67,7 +74,7 @@ class RecoveryTests(unittest.TestCase):
 
     def test_new_click_lazily_expires_without_sensor_or_recovery_call(self):
         self.pending()
-        self.now += client.ENGINE_PRECAUTION + 100
+        self.now += client.ENGINE_UNCERTAINTY_WINDOW + 100
         replacement = self.make_client([(202, '{"requestId":"new"}'), (200, '{"status":"SUCCESS"}')])
         self.command(replacement)
         self.assertEqual([r[3] for r in self.journal.inspect(VIN)], [2, 1])
@@ -78,7 +85,7 @@ class RecoveryTests(unittest.TestCase):
             with self.subTest(failure=type(failure).__name__):
                 c = self.pending([failure])
                 self.assertEqual(self.journal.inspect(VIN)[0][2:], (None, 0))
-                self.now += client.ENGINE_PRECAUTION
+                self.now += client.ENGINE_UNCERTAINTY_WINDOW
                 self.journal.recover_local(VIN)
                 self.assertEqual(self.journal.inspect(VIN)[0][3], 1)
                 self.assertEqual(c._request.call_count, 1)
@@ -121,7 +128,7 @@ class RecoveryTests(unittest.TestCase):
             db.execute('INSERT INTO attempts VALUES (?,?,?,?,?)', ('legacy', VIN, 'start_engine', None, 0))
         self.journal.recover_local(VIN)
         self.assertEqual(self.journal.inspect(VIN)[0][3], 0)
-        self.now += client.ENGINE_PRECAUTION - 1
+        self.now += client.ENGINE_UNCERTAINTY_WINDOW - 1
         client.EngineJournal(self.path).recover_local(VIN)
         self.assertEqual(self.journal.inspect(VIN)[0][3], 0)
         self.now += 1
@@ -132,7 +139,7 @@ class RecoveryTests(unittest.TestCase):
         self.pending()
         self.now -= 100
         self.journal.recover_local(VIN)
-        self.now += client.ENGINE_PRECAUTION - 1
+        self.now += client.ENGINE_UNCERTAINTY_WINDOW - 1
         self.journal.recover_local(VIN)
         self.assertEqual(self.journal.inspect(VIN)[0][3], 0)
         self.now += 1
@@ -153,7 +160,7 @@ class RecoveryTests(unittest.TestCase):
         with self.assertRaises(client.OnStarError):
             self.command(c)
         self.assertEqual(self.journal.inspect(VIN)[0][3], 0)
-        self.now += client.ENGINE_PRECAUTION
+        self.now += client.ENGINE_UNCERTAINTY_WINDOW
         self.journal.recover_local(VIN)
         self.assertEqual(self.journal.inspect(VIN)[0][3], 1)
 
@@ -170,7 +177,7 @@ class RecoveryTests(unittest.TestCase):
             future = executor.submit(self.command, c)
             try:
                 self.assertTrue(entered.wait(1))
-                self.now += client.ENGINE_PRECAUTION + 100
+                self.now += client.ENGINE_UNCERTAINTY_WINDOW + 100
                 replacement = self.make_client()
                 with self.assertRaises(client.OnStarError):
                     self.command(replacement)
@@ -185,7 +192,7 @@ class RecoveryTests(unittest.TestCase):
         # Exit anchors a new full precaution; expiry during execution is not release.
         self.journal.recover_local(VIN)
         self.assertEqual(self.journal.inspect(VIN)[0][3], 0)
-        self.now += client.ENGINE_PRECAUTION
+        self.now += client.ENGINE_UNCERTAINTY_WINDOW
         self.journal.recover_local(VIN)
         self.assertEqual(self.journal.inspect(VIN)[0][3], 1)
         self.assertEqual(c._request.call_count, 1)
@@ -222,7 +229,7 @@ class RecoveryTests(unittest.TestCase):
         c = self.make_client()
         with self.assertRaises(client.OnStarError):
             self.command(c)
-        self.now += client.ENGINE_PRECAUTION
+        self.now += client.ENGINE_UNCERTAINTY_WINDOW
         c._request.side_effect = [(202, '{"requestId":"new"}'), (200, '{"status":"SUCCESS"}')]
         self.command(c)
         self.assertEqual([r[3] for r in self.journal.inspect(VIN)], [2, 1])
@@ -276,7 +283,7 @@ class RecoveryTests(unittest.TestCase):
             thread.join(2)
         self.assertEqual(self.journal.inspect(VIN)[0][2:], ('fake/id', 0))
         self.assertEqual(c._request.call_count, 2)
-        self.now += client.ENGINE_PRECAUTION
+        self.now += client.ENGINE_UNCERTAINTY_WINDOW
         replacement = self.make_client()
         replacement.recover_engine(VIN)
         replacement._request.assert_not_called()

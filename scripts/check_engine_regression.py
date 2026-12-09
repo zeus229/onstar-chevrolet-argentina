@@ -31,15 +31,19 @@ def load(source):
 def fake_client(module):
     c = module.OnStarClient('fake', 'fake', 'fake', 'fake')
     c._token, c._expires = 'fake', time.monotonic() + 1000
-    c._request = Mock(return_value=(202, '{"requestId":"fake-regression"}'))
+    def transport(path, **kwargs):
+        if kwargs.get('method') == 'POST':
+            return 202, '{"requestId":"fake-regression"}'
+        raise module.OnStarError('Fake history timeout')
+    c._request = Mock(side_effect=transport)
     c.login = Mock(side_effect=AssertionError('No real login allowed'))
     return c
 
 
-def two_attempts(module, c, *, enabled):
+def two_attempts(module, c, *, enabled, timeout=180):
     for action in ACTIONS:
         try:
-            c.control(VIN, action, timeout=0, engine_start_enabled=enabled)
+            c.control(VIN, action, timeout=timeout, engine_start_enabled=enabled)
         except module.OnStarError:
             pass
     return sum(call.kwargs.get('method') == 'POST' for call in c._request.call_args_list)
@@ -53,6 +57,9 @@ def main():
         journal = new.EngineJournal.initialize(path)
         before, after = fake_client(old), fake_client(new)
         after.configure_engine_storage(path)
+        assert two_attempts(new, after, enabled=True, timeout=0) == 0
+        assert journal.inspect(VIN) == []
+        print('Zero total budget: candidate=0 POSTs and no reservation.')
         assert two_attempts(old, before, enabled=True) == 2
         assert two_attempts(new, after, enabled=True) == 1
         print('Timeout then second action: base=2 fake POSTs; candidate=1 fake POST.')

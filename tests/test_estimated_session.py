@@ -349,7 +349,8 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(self.journal.inspect(VIN)[0][3], 0)
 
     def test_first_uncertain_start_never_creates_session(self):
-        with self.assertRaises(client.OnStarError): self.command(timeout=0)
+        self.c._request.side_effect = OSError('fake interrupted submission')
+        with self.assertRaises(client.OnStarError): self.command()
         self.assertIsNone(self.journal.estimated_session_end(VIN))
         self.assertEqual(self.journal.inspect(VIN)[0][3], 0)
 

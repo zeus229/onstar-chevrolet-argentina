@@ -99,7 +99,7 @@ class RemoteStartTests(unittest.TestCase):
             c = self.make_client([(202, '{"requestId":"fake"}')])
             with self.assertRaisesRegex(client.OnStarError, 'pudo ejecutarse'):
                 self.invoke(c, action, timeout=0)
-            self.assertEqual(c._request.call_count, 1)
+            self.assertEqual(c._request.call_count, 0)  # No budget: no command.
 
     def test_invalid_timing_rejected_before_transport(self):
         for values in ({'timeout': float('nan')}, {'timeout': -1}, {'interval': 0}, {'interval': float('inf')}):

@@ -8,6 +8,8 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import subprocess
+import sys
 from datetime import datetime, timezone
 import hashlib
 import hmac
@@ -44,6 +46,47 @@ _JOURNAL_LOCKS: dict[str, threading.Lock] = {}
 _JOURNAL_LOCKS_GUARD = threading.Lock()
 ENGINE_STORAGE_WAIT = 5.0  # Every local storage phase, including after dispatch.
 ENGINE_PRECAUTION = 30 * 60  # Local uncertainty window, NOT physical engine state.
+ENGINE_MAX_BUDGET = 180.0
+ENGINE_UNCERTAINTY_WINDOW = ENGINE_MAX_BUDGET + ENGINE_PRECAUTION
+ENGINE_BODY_LIMIT = 1024 * 1024
+_ENGINE_CONTEXT = threading.local()
+
+
+def _engine_remaining():
+    remaining = _ENGINE_CONTEXT.deadline - time.monotonic()
+    if remaining <= 0:
+        raise OnStarError("Presupuesto total de motor agotado; sin envío nuevo")
+    return remaining
+
+
+def _engine_http(url, data, headers, method):
+    """A reaped child bounds DNS, headers AND trickling/error bodies.
+
+    Never cancel/abandon a future wrapping blocking I/O. The worker retains its
+    VIN/flock until this child has exited. Its own OS timer survives parent death.
+    Credentials go through the private pipe, not argv, environment or disk.
+    """
+    remaining = _engine_remaining()
+    payload = json.dumps({"url": url, "data": None if data is None else _b64(data),
+                          "headers": headers, "method": method}).encode()
+    child = subprocess.Popen(
+        [sys.executable, "-I", "-S", str(Path(__file__).with_name("engine_http.py")),
+         str(_ENGINE_CONTEXT.deadline), str(ENGINE_BODY_LIMIT)],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        close_fds=True)
+    try:
+        output, _ = child.communicate(payload, timeout=min(remaining, _engine_remaining()))
+        if child.returncode != 0 or len(output) > ENGINE_BODY_LIMIT * 6 + 1024:
+            raise OnStarError("Transporte de motor no confirmado")
+        _engine_remaining()
+        status, body = json.loads(output)
+        return status, body
+    finally:
+        # Includes BaseException/caller interruption. Never release worker locks
+        # under a surviving transport. The child also enforces its own expiry.
+        if child.poll() is None:
+            child.kill()
+        child.communicate()
 
 
 def _engine_lock_for(vin: str):
@@ -73,9 +116,11 @@ def _journal_access(path, *, reader=False, cancelled=None, deadline=None):
         lock = _JOURNAL_LOCKS.setdefault(str(path), threading.Lock())
     if deadline is None:
         deadline = time.monotonic() + ENGINE_STORAGE_WAIT
+    deadline = min(deadline, time.monotonic() + ENGINE_STORAGE_WAIT,
+                   getattr(_ENGINE_CONTEXT, "deadline", float("inf")))
     while True:
         _check_storage_wait(cancelled, deadline)
-        if lock.acquire(timeout=0.05):
+        if lock.acquire(timeout=min(0.05, max(0, deadline - time.monotonic()))):
             break
     try:
         _check_storage_wait(cancelled, deadline)
@@ -88,7 +133,7 @@ def _journal_access(path, *, reader=False, cancelled=None, deadline=None):
                     fcntl.flock(handle, mode | fcntl.LOCK_NB)
                     break
                 except BlockingIOError:
-                    time.sleep(0.05)
+                    time.sleep(min(0.05, max(0, deadline - time.monotonic())))
             _check_storage_wait(cancelled, deadline)
             yield
     finally:
@@ -169,6 +214,9 @@ class EngineJournal:
         try:
             # mode=rw: missing storage is an error, never a new empty ledger.
             db = sqlite3.connect(self.path.resolve().as_uri() + "?mode=rw", uri=True, timeout=0)
+            deadline = getattr(_ENGINE_CONTEXT, "deadline", None)
+            if deadline is not None:
+                db.set_progress_handler(lambda: time.monotonic() >= deadline, 1000)
             db.execute("PRAGMA synchronous=FULL")
             if (db.execute("PRAGMA user_version").fetchone() != (1,)
                     or db.execute("PRAGMA quick_check").fetchall() != [("ok",)]):
@@ -188,6 +236,8 @@ class EngineJournal:
             if len(pending) != len(set(pending)):
                 raise ValueError()
             yield db
+            if deadline is not None:
+                _engine_remaining()
             db.commit()
         except Exception:
             if db is not None:
@@ -229,7 +279,7 @@ class EngineJournal:
                    "attempt TEXT PRIMARY KEY NOT NULL, observed_at REAL NOT NULL, "
                    "expires_at REAL NOT NULL, outcome TEXT NOT NULL)")
         now = time.time()
-        if not math.isfinite(now) or not 0 <= now <= 253402298999:
+        if not math.isfinite(now) or not 0 <= now <= 253402300799 - ENGINE_UNCERTAINTY_WINDOW:
             raise ValueError()
         rows = db.execute("SELECT attempt FROM attempts WHERE vin=? AND resolved=0", (vin,)).fetchall()
         for (attempt,) in rows:
@@ -237,7 +287,7 @@ class EngineJournal:
                                 "WHERE attempt=?", (attempt,)).fetchone()
             if window is None:
                 db.execute("INSERT INTO engine_windows VALUES (?,?,?,?)",
-                           (attempt, now, now + ENGINE_PRECAUTION, "uncertain"))
+                           (attempt, now, now + ENGINE_UNCERTAINTY_WINDOW, "uncertain"))
                 continue
             observed, expires, outcome = window
             if (not isinstance(observed, (int, float)) or not math.isfinite(observed)
@@ -246,10 +296,15 @@ class EngineJournal:
                     or expires - observed < ENGINE_PRECAUTION
                     or outcome not in {"uncertain", "expired", "rejected"}):
                 raise ValueError()
+            # Older code reserved only 30 minutes. Extend additively before
+            # considering expiry; a missing cleanup must never shorten the budget.
+            if expires - observed < ENGINE_UNCERTAINTY_WINDOW:
+                expires = observed + ENGINE_UNCERTAINTY_WINDOW
+                db.execute("UPDATE engine_windows SET expires_at=? WHERE attempt=?", (expires, attempt))
             if now < observed:
                 # Clock rollback: restart a FULL precaution, never expire early.
                 db.execute("UPDATE engine_windows SET observed_at=?, expires_at=? WHERE attempt=?",
-                           (now, now + ENGINE_PRECAUTION, attempt))
+                           (now, now + ENGINE_UNCERTAINTY_WINDOW, attempt))
             elif now >= expires:
                 db.execute("UPDATE attempts SET resolved=1 WHERE attempt=? AND resolved=0", (attempt,))
                 db.execute("UPDATE engine_windows SET outcome='expired' WHERE attempt=?", (attempt,))
@@ -268,10 +323,10 @@ class EngineJournal:
                              (vin, attempt)).fetchone()
             if row == (0,):
                 now = time.time()
-                if not math.isfinite(now) or not 0 <= now <= 253402298999:
+                if not math.isfinite(now) or not 0 <= now <= 253402300799 - ENGINE_UNCERTAINTY_WINDOW:
                     raise ValueError()
                 if db.execute("UPDATE engine_windows SET observed_at=?, expires_at=? "
-                              "WHERE attempt=?", (now, now + ENGINE_PRECAUTION, attempt)).rowcount != 1:
+                              "WHERE attempt=?", (now, now + ENGINE_UNCERTAINTY_WINDOW, attempt)).rowcount != 1:
                     raise ValueError()
 
     def reject(self, vin, attempt):
@@ -297,7 +352,7 @@ class EngineJournal:
             db.execute("INSERT INTO attempts(attempt,vin,action) VALUES (?,?,?)", (attempt, vin, action))
             now = time.time()
             db.execute("INSERT INTO engine_windows VALUES (?,?,?,?)",
-                       (attempt, now, now + ENGINE_PRECAUTION, "uncertain"))
+                       (attempt, now, now + ENGINE_UNCERTAINTY_WINDOW, "uncertain"))
         if self.inspect(vin, cancelled=cancelled, deadline=deadline)[0] != (attempt, action, None, 0):
             raise OnStarError("No se pudo verificar el marcador durable")
         return attempt
@@ -521,8 +576,8 @@ class OnStarClient:
 
     def revoke_engine(self):
         self.request_engine_revocation()
-        # Barrier only: POST that already crossed its check may finish. Waiting
-        # for it belongs in the executor, never on HA's event loop.
+        # Barrier for admission only; never hold this gate during network I/O.
+        # A crossed POST may finish under its worker/VIN/flock exclusion.
         with self._engine_gate:
             pass
 
@@ -568,6 +623,8 @@ class OnStarClient:
         }
         if token:
             headers["Authorization"] = "Bearer " + token
+        if getattr(_ENGINE_CONTEXT, "deadline", None) is not None:
+            return _engine_http(API_BASE + path, data, headers, method)
         request = urllib.request.Request(API_BASE + path, data=data, headers=headers, method=method)
         try:
             # Do not forward credentials or bearer tokens to redirect destinations.
@@ -656,7 +713,9 @@ class OnStarClient:
                 if not math.isfinite(timeout) or timeout < 0 or not math.isfinite(interval) or interval <= 0:
                     raise ValueError()
                 journal = self._engine_journal
-                timeout = min(timeout, 180.0)
+                timeout = min(timeout, ENGINE_MAX_BUDGET)
+                _ENGINE_CONTEXT.deadline = time.monotonic() + timeout
+                _engine_remaining()  # Zero budget cannot authenticate or POST.
             with journal.worker(vin):
                 # Never retain the POST/revocation gate while waiting on storage.
                 # A cancelled pre-dispatch wait cannot authenticate or send.
@@ -680,6 +739,8 @@ class OnStarClient:
             # Never expose a transport exception, response body, VIN or request ID.
             raise OnStarError("Orden no confirmada; pudo ejecutarse y no se repitió") from None
         finally:
+            if hasattr(_ENGINE_CONTEXT, "deadline"):
+                del _ENGINE_CONTEXT.deadline
             engine_lock.release()
 
     def _control(self, vin: str, action: str, timeout: float, interval: float,
@@ -696,8 +757,12 @@ class OnStarClient:
             raise OnStarError("Admisión de motor ausente")
         if engine and self._engine_revoked:
             raise OnStarError("Sesión revocada; sin envío nuevo")
+        if engine:
+            _engine_remaining()
         if not self._token or time.monotonic() >= self._expires:
             self.login()
+        if engine:
+            _engine_remaining()
         token = self._token
         command, payload = CONTROLS[action]
         path = "/veh/cmd/v3/" + command + "/" + urllib.parse.quote(vin, safe="")
@@ -714,13 +779,15 @@ class OnStarClient:
                     vin, cancelled=lambda: self._engine_revoked,
                     deadline=time.monotonic() + ENGINE_STORAGE_WAIT)[0] != (engine_attempt, action, None, 0):
                 raise OnStarError("Marcador durable inválido")
-            # Reload/revoke and entry into POST have one ordering. Reload waits
-            # in the executor if POST already started, never on the event loop.
+            # Reload and admission into POST have one ordering. The gate covers
+            # only that decision, NOT DNS/HTTP. A crossed POST may finish, while
+            # surviving worker/flock exclusion still prevents replacement sends.
             with self._engine_gate:
                 if self._engine_revoked:
                     raise OnStarError("Sesión revocada; sin envío nuevo")
+                _engine_remaining()
                 self._engine_dispatched = engine_attempt
-                status, body = self._request(path, data=data, token=token, method="POST")
+            status, body = self._request(path, data=data, token=token, method="POST")
         else:
             status, body = self._request(path, data=data, token=token, method="POST")
         if engine:
@@ -750,9 +817,11 @@ class OnStarClient:
         except (ValueError, KeyError, TypeError):
             raise OnStarError("Orden enviada sin confirmación válida; no se repitió") from None
         path = "/veh/cmd/v3/history/" + command + "/requests/" + urllib.parse.quote(request_id, safe="")
-        deadline = time.monotonic() + timeout
+        deadline = _ENGINE_CONTEXT.deadline if engine else time.monotonic() + timeout
         while time.monotonic() < deadline:
             status, body = self._request(path, token=token)
+            if engine:
+                _engine_remaining()
             if status in (401, 403):
                 self._token = None
                 raise OnStarAuthError("Autenticación requerida; no se repitió la orden")

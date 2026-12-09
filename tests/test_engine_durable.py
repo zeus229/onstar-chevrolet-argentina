@@ -51,8 +51,17 @@ class DurableEngineTests(unittest.TestCase):
                 self.command(c, action, vin)
 
     def pending(self, c, action='start_engine', vin=VIN):
-        with self.assertRaises(client.OnStarError):
-            self.command(c, action, vin, timeout=0)
+        # Simulate exhaustion AFTER durable requestId, rather than using a zero
+        # budget (which must now prevent the POST itself).
+        clock = [time.monotonic()]
+        remember = c._engine_journal.remember_request
+        def exhaust(*args):
+            remember(*args)
+            clock[0] += client.ENGINE_MAX_BUDGET + 1
+        with patch.object(c._engine_journal, 'remember_request', side_effect=exhaust), \
+                patch.object(client.time, 'monotonic', side_effect=lambda: clock[0]):
+            with self.assertRaises(client.OnStarError):
+                self.command(c, action, vin)
 
     def test_no_implicit_storage_private_control_bypass_or_persistent_arm(self):
         c = self.make_client()
@@ -233,7 +242,7 @@ class DurableEngineTests(unittest.TestCase):
             self.assertTrue(entered.wait(2))
             revoke = executor.submit(lambda: (c.revoke_engine(), revoked.set()))
             try:
-                self.assertFalse(revoked.wait(.05))
+                self.assertTrue(revoked.wait(.5))  # Reload never waits on HTTP.
                 with self.assertRaises(client.OnStarError):
                     self.reconcile()
                 replacement = self.make_client('fake-B')

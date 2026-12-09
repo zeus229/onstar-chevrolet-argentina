@@ -67,10 +67,22 @@ class OnStarControlButton(ButtonEntity):
 
     async def _engine_command(self):
         """Own the lock until the executor really finishes, not until the caller cancels."""
+        cancelled = False
         try:
             command = partial(self._client.control, self._vin, self._action,
                               engine_start_enabled=True)
-            result = await self.hass.async_add_executor_job(command)
+            future = asyncio.ensure_future(self.hass.async_add_executor_job(command))
+            while True:
+                try:
+                    await asyncio.wait({future})
+                    result = future.result()
+                    break
+                except asyncio.CancelledError:
+                    # HA shutdown may cancel this owner, not just async_press.
+                    # Do not release UI admission while its real worker survives.
+                    cancelled = True
+                    if future.cancelled():
+                        raise  # Runtime teardown cancelled the executor future itself.
             if result != "PROVEEDOR_CONFIRMADO_MOTOR_NO_VERIFICADO":
                 raise OnStarError("Confirmación de proveedor inválida")
             self._result = result
@@ -84,11 +96,14 @@ class OnStarControlButton(ButtonEntity):
         except Exception:
             self._result = "NO_CONFIRMADO"
             raise HomeAssistantError("No se pudo confirmar la orden; pudo ejecutarse y no se repitió. "
-                                     "Precaución temporal durable de 30 minutos; después sólo una nueva "
+                                     "Precaución durable de al menos 30 minutos más presupuesto de ejecución; "
+                                     "después sólo una nueva "
                                      "pulsación explícita puede enviar otra orden. No verifica el motor") from None
         finally:
             self._control_lock.release()
             self.async_write_ha_state()
+            if cancelled:
+                raise asyncio.CancelledError from None
 
     async def async_press(self):
         if self._action in ENGINE_ACTIONS:
@@ -104,7 +119,10 @@ class OnStarControlButton(ButtonEntity):
             self._engine_task = task
             task.add_done_callback(lambda done: None if done.cancelled() else done.exception())
             try:
-                await asyncio.shield(task)
+                # wait() does not propagate waiter cancellation into the task.
+                # Unlike shield(), Python 3.14 does not log its late HAError.
+                await asyncio.wait({task})
+                task.result()
             except asyncio.CancelledError:
                 if not task.done():
                     self._result = "ESPERA_CANCELADA_ORDEN_EN_CURSO"
