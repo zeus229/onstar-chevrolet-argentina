@@ -14,7 +14,7 @@ futura. Un error puede deberse también a la cuenta, conexión o cambios del ser
 
 ## Cambiar desde Home Assistant
 
-1. Abrir Ajustes → Dispositivos y servicios → OnStar Chevrolet Uruguay.
+1. Abrir Ajustes → Dispositivos y servicios → OnStar Chevrolet Argentina (una entrada anterior puede conservar el nombre de Uruguay).
 2. En el menú de la entrada, elegir Reconfigurar.
 3. Desplegar Configuración avanzada.
 4. Ingresar el identificador y su clave de la misma versión del APK, junto con

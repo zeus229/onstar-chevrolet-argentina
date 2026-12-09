@@ -52,7 +52,7 @@ class OnStarConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     errors["base"] = "select_vehicle"
                 else:
                     values["vin"] = vin
-                    return self.async_create_entry(title="Chevrolet OnStar Uruguay", data=values)
+                    return self.async_create_entry(title="OnStar Chevrolet Argentina", data=values)
             except SigningKeyError:
                 errors["base"] = "client_key_error"
             except OnStarAuthError:
@@ -108,7 +108,7 @@ class OnStarConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             vin = user_input.get("vin")
             if vin in self._vehicle_choices:
                 values = dict(self._pending_values, vin=vin)
-                return self.async_create_entry(title="Chevrolet OnStar Uruguay", data=values)
+                return self.async_create_entry(title="OnStar Chevrolet Argentina", data=values)
             errors["base"] = "select_vehicle"
         return self.async_show_form(step_id="select_vehicle", data_schema=vol.Schema({
             vol.Required("vin"): vol.In(self._vehicle_choices),

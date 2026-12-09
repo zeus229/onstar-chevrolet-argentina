@@ -1,5 +1,5 @@
 {
-  "name": "OnStar Chevrolet Uruguay",
+  "name": "OnStar Chevrolet Argentina",
   "country": ["AR", "UY"],
   "homeassistant": "2026.10.0",
   "render_readme": true

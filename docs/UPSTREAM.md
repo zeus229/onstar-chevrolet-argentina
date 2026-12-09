@@ -7,7 +7,7 @@ Publicar el derivado MIT saneado, no un fork de la red original. Un fork tradici
 | `upstream` — `dgg006/onstar-chevrolet-uruguay` | `v0.8.3` · `c4be8efe99b5518f43f4535171d91499976622b1` | `6a02173da90b4628da247c31b259089bec9eb108` |
 | `diego` — `dcupaiolo/onstar-chevrolet-uruguay` | `v0.8.3-diego.1` · `4da32cbe929c9af75ece405454b6bc1133855598` | `548847cc9dabc4f6f5438bad65dab1fa66a4ef0d` |
 
-Los remotos de esta tabla sirven sólo para lectura; `origin` se reserva al futuro repositorio propio. En un clon nuevo:
+Los remotos de esta tabla sirven sólo para lectura; `origin` corresponde a `https://github.com/zeus229/onstar-chevrolet-argentina.git`. En un clon nuevo:
 
 ```sh
 git remote add --no-tags upstream https://github.com/dgg006/onstar-chevrolet-uruguay.git

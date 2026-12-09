@@ -1,18 +1,10 @@
-# OnStar Chevrolet Uruguay — versión de Diego (`v0.8.3-diego.1`)
+# OnStar Chevrolet Argentina
 
-> **Candidata de seguridad offline, no autorizada para uso vivo:** el piloto de motor
-> conserva la habilitación inicial y admite un intento interno por clic explícito,
-> sin armado manual por uso. El journal por VIN bloquea tras timeout o incertidumbre,
-> incluso después de reinicio o reauth, hasta reconciliación humana. Ver
-> [operación y límites del journal](docs/ENGINE-SAFETY.md); las instrucciones históricas
-> de instalación de abajo no autorizan desplegar ni habilitar esta candidata.
-> Se agrega un [contador de sesión estimada](docs/ESTIMATED-SESSION.md): 15 minutos
-> desde la recepción de SUCCESS del proveedor, persistente tras reinicio/reload,
-> sin nuevas consultas remotas. **No indica ni garantiza motor encendido/apagado.**
+> **Pre-release `v0.8.4rc1`:** el arranque y la cancelación de esta candidata todavía requieren validación física. Ver [pase a Marketplace](docs/RELEASE-PREFLIGHT.md) y [operación y límites del journal](docs/ENGINE-SAFETY.md). El contador de 15 minutos es una estimación, no una confirmación del estado del motor.
 
-> **Esto es un fork** de [`dgg006/onstar-chevrolet-uruguay`](https://github.com/dgg006/onstar-chevrolet-uruguay) (v0.8.3), con sensores agregados y tests. El código base y casi toda la documentación de más abajo son del autor original. **No es oficial de GM, Chevrolet ni OnStar.** Cuando el autor incorpore estos cambios (o los que le propuse en su [issue #3](https://github.com/dgg006/onstar-chevrolet-uruguay/issues/3)), conviene volver a la versión original.
+> Derivado MIT de [`dgg006/onstar-chevrolet-uruguay`](https://github.com/dgg006/onstar-chevrolet-uruguay) y de la [versión de Diego](https://github.com/dcupaiolo/onstar-chevrolet-uruguay). Conserva el dominio `onstar_uy` y el protocolo regional de Uruguay. No es oficial de GM, Chevrolet ni OnStar. Ver [bases y sincronización](docs/UPSTREAM.md).
 
-## Qué agrega este fork
+## Qué agrega el derivado
 
 Todo lo de la versión original más lo siguiente. Los nombres de entidad dependen del nombre que le pongas a la integración (acá se muestran como los ve HA por defecto).
 
@@ -30,24 +22,11 @@ Notas:
 - La versión original aclara que los sensores de "presión recomendada" no son presión medida. Los sensores de neumáticos de este fork **sí** son medición real: el servidor de Uruguay entrega la presión de las 4 ruedas dentro de `healthstatus`, y la integración original la descartaba. En pruebas con un Onix, los valores coinciden con la app de myChevrolet con una diferencia de ±1 PSI. La fecha del dato es la del último refresco, no la de la medición.
 - El diagnóstico avanzado también viene de `healthstatus` (6 sistemas, 24 subsistemas).
 - No se agregaron ni se cambiaron los botones de bloqueo/desbloqueo, luces y bocina.
-- Se suman tests (`tests/test_advanced.py`, `tests/test_dump.py` y uno de runtime de HA) que corren en GitHub Actions, no en tu equipo.
+- Las pruebas históricas de diagnóstico y las pruebas de Home Assistant siguen disponibles en `tests/`. GitHub Actions se mantiene deshabilitado en este repositorio.
 
-## Instalación (HACS, repositorio personalizado)
+## Instalación de la pre-release
 
-Requisitos: Home Assistant 2026.10.0 o posterior, HACS instalado, cuenta de **myChevrolet** con el auto asociado y plan OnStar activo. Probado con el servidor de **Uruguay**; en otros países puede no funcionar.
-
-1. Abrir **HACS** → menú ⋮ (arriba a la derecha) → **Repositorios personalizados**.
-2. Pegar `https://github.com/dcupaiolo/onstar-chevrolet-uruguay`, elegir categoría **Integración** y agregar.
-3. Buscar **OnStar Chevrolet Uruguay** en HACS, abrirlo y en **Descargar** elegir la versión **`v0.8.3-diego.1`** (no la rama `main`, que es idéntica al original y no tiene los sensores nuevos).
-4. **Reiniciar Home Assistant**.
-5. **Ajustes → Dispositivos y servicios → Agregar integración → OnStar Chevrolet Uruguay**. Ingresar el correo y la contraseña de myChevrolet. Si hay un solo vehículo, se selecciona solo.
-6. Verificar en el dispositivo que aparezcan los sensores de neumáticos y los de diagnóstico. Pulsar **Actualizar datos** una vez para forzar la primera lectura.
-
-Si ya tenés instalada la versión original, se actualiza sobre la misma integración (mismo dominio `onstar_uy`): no hace falta borrar la configuración.
-
-### Instalación manual (sin HACS)
-
-Copiar la carpeta `custom_components/onstar_uy` de este repositorio (rama `release/diego`) a la carpeta `custom_components` de Home Assistant y reiniciar.
+Desde **Ajustes → Marketplace**, agregá `https://github.com/zeus229/onstar-chevrolet-argentina` como repositorio personalizado de tipo **Integración** y elegí `v0.8.4rc1`. Si ya tenés la integración con el dominio `onstar_uy`, respaldá la configuración y seguí el [procedimiento de actualización](docs/RELEASE-PREFLIGHT.md) sin borrar ni recrear la entrada.
 
 ## Recomendaciones de uso
 
@@ -67,7 +46,7 @@ Este fork se preparó con asistencia de IA (Claude) y fue revisado por su autor.
 
 ---
 
-# OnStar Chevrolet Uruguay
+## Documentación de la integración regional
 
 <img src="https://raw.githubusercontent.com/dgg006/onstar-chevrolet-uruguay/main/custom_components/onstar_uy/brand/icon.png" alt="Icono de OnStar Chevrolet Uruguay" width="96" height="96">
 
@@ -97,39 +76,14 @@ El resultado de una orden de bloqueo no se presenta como el estado actual de las
 - HACS instalado y configurado, para la instalación desde HACS.
 - Cuenta de myChevrolet con el vehículo asociado y un plan OnStar que habilite las funciones utilizadas.
 
-## Instalación desde HACS
+## Acceso directo en Marketplace / HACS
 
-La integración está incluida en el catálogo de HACS.
-
-1. Abrir **HACS** y buscar **OnStar Chevrolet Uruguay**.
-2. Abrir la integración y seleccionar **Descargar**.
-3. Reiniciar Home Assistant.
-4. Continuar con la configuración indicada más abajo.
-
-### Acceso directo con el botón de HACS
-
-[![Abrir repositorio en HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=dgg006&repository=onstar-chevrolet-uruguay&category=integration)
-
-1. Pulsar el botón y elegir la dirección de tu Home Assistant si se solicita.
-2. Abrir **OnStar Chevrolet Uruguay** en HACS.
-3. Descargar **OnStar Chevrolet Uruguay** y reiniciar Home Assistant.
-4. Continuar con la configuración indicada más abajo.
-
-El botón abre la página del repositorio en HACS; la descarga requiere confirmación. Si no abre tu instancia, buscar la integración directamente en HACS como se indica arriba.
-
-### Alternativa: repositorio personalizado
-
-Si la integración todavía no aparece en el catálogo de tu instancia, también se puede agregar manualmente:
-
-1. Abrir HACS y entrar en el menú de **Repositorios personalizados**.
-2. Agregar `https://github.com/dgg006/onstar-chevrolet-uruguay`.
-3. Seleccionar la categoría **Integración** y confirmar.
-4. Buscar **OnStar Chevrolet Uruguay**, descargar y reiniciar Home Assistant.
+[![Abrir repositorio](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=zeus229&repository=onstar-chevrolet-argentina&category=integration)
 
 ## Configuración
 
 1. Ir a **Ajustes → Dispositivos y servicios → Agregar integración**.
-2. Buscar **OnStar Chevrolet Uruguay**.
+2. Buscar **OnStar Chevrolet Argentina**.
 3. Ingresar el correo y la contraseña de myChevrolet. Proporcionar la configuración privada del cliente si todavía no está instalada.
 4. Si hay un solo vehículo, se selecciona automáticamente. Si hay varios, elegir uno de la lista.
 
@@ -172,7 +126,7 @@ Que el servidor anuncie una capacidad no garantiza que entregue una lectura. Los
 
 ## Desinstalación
 
-Eliminar la entrada de OnStar Chevrolet Uruguay en Ajustes → Dispositivos y servicios. Después se pueden quitar sus archivos desde HACS y reiniciar Home Assistant. Esto elimina la configuración de esta integración en HA; no cancela la cuenta ni el plan de OnStar.
+Solo para desinstalar, eliminar la entrada de OnStar Chevrolet en Ajustes → Dispositivos y servicios. Después se pueden quitar sus archivos desde Marketplace y reiniciar Home Assistant. Esto elimina la configuración de esta integración en HA; no cancela la cuenta ni el plan de OnStar.
 
 ## Instalación sin HACS
 
