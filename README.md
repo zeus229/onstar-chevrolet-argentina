@@ -1,166 +1,111 @@
 # OnStar Chevrolet Argentina
 
-> **Pre-release `v0.8.4rc3`:** el arranque y la cancelación se comprobaron físicamente con un Chevrolet Onix en Argentina en una candidata anterior; RC3 se instaló desde Marketplace el 9 de diciembre de 2026 y está en observación de uso; todavía no se declara estable. El contador de 15 minutos es una estimación, no telemetría del motor.
+Integración comunitaria de Chevrolet OnStar para Home Assistant, compatible con el servicio regional de Argentina y Uruguay. Permite consultar información del vehículo, recibir diagnósticos y ejecutar controles remotos desde Home Assistant.
 
-> Derivado MIT de [`dgg006/onstar-chevrolet-uruguay`](https://github.com/dgg006/onstar-chevrolet-uruguay) y de la [versión de Diego](https://github.com/dcupaiolo/onstar-chevrolet-uruguay). Conserva el dominio `onstar_uy` y el protocolo regional de Uruguay. No es oficial de GM, Chevrolet ni OnStar. Ver [bases y sincronización](docs/UPSTREAM.md).
+**Versión disponible:** [v0.8.4rc3](https://github.com/zeus229/onstar-chevrolet-argentina/releases/tag/v0.8.4rc3), preliminar en observación de uso. El arranque y la cancelación se comprobaron físicamente en un Chevrolet Onix Premier 2025 en Argentina con RC1. RC3 está instalada desde el 9 de diciembre de 2026; su validación de uso continúa.
 
-## Nuestras mejoras
+No es una integración oficial de GM, Chevrolet ni OnStar. Las funciones disponibles dependen del vehículo, la cuenta y el plan contratado.
 
-- Arranque remoto y cancelación, comprobados físicamente en un Onix Premier 2025 en Argentina con RC1.
-- Contador estimado de 15 minutos desde la confirmación de OnStar; no representa telemetría del motor.
-- Recuperación temporal ante resultados inciertos, sin reenvíos automáticos ni bloqueo indefinido.
-- RC2 registra correctamente las confirmaciones en SQLite; RC3 mejora la robustez de las consultas y la autenticación, y elimina la aceptación experimental.
+## Funcionalidades
 
-## Mejoras heredadas de Diego
+| Categoría | Funciones disponibles |
+|---|---|
+| Motor | Arranque remoto, cancelación del arranque y contador estimado de 15 minutos. |
+| Combustible | Nivel, combustible restante, autonomía y demás datos disponibles del vehículo. |
+| Mantenimiento | Kilometraje, vida útil del aceite y fecha del último cambio de aceite. |
+| Neumáticos | Cuatro sensores de presión medida: delantero izquierdo, delantero derecho, trasero izquierdo y trasero derecho; referencias de presión recomendada por separado. |
+| Diagnóstico | Resumen general, indicador de problemas y diagnóstico por sistema: motor y transmisión, ABS, StabiliTrak, airbags, emisiones y OnStar. Los atributos incluyen detalles y códigos de falla cuando están disponibles. |
+| Ubicación | Localización del vehículo y actualización de datos. |
+| Controles remotos | Bloquear y desbloquear puertas, activar y detener destellos de luces y bocina. |
+| Ventanas y cierres | Sensores de estado sujetos a disponibilidad de datos; actualmente experimentales. |
+| Soporte | Botón Volcar diagnóstico, deshabilitado por defecto, para generar un diagnóstico local sin VIN ni coordenadas. |
 
-Todo lo de la versión original más lo siguiente. Los nombres de entidad dependen del nombre que le pongas a la integración (acá se muestran como los ve HA por defecto).
+Las presiones individuales son mediciones informadas por el vehículo, no valores recomendados. Se almacenan en kPa y Home Assistant puede mostrarlas en PSI. Los valores ausentes no se convierten en cero, cerrado ni sin problema. La información disponible depende de lo que informe OnStar.
 
-| Entidad | Tipo | Qué muestra |
-|---|---|---|
-| Presión neumático delantero izquierdo / delantero derecho / trasero izquierdo / trasero derecho | `sensor` (presión) | **Presión medida** de cada rueda. Se guarda en kPa y HA la muestra en PSI. |
-| Último cambio de aceite | `sensor` (fecha) | Fecha informada por el auto. |
-| Diagnóstico del vehículo | `sensor` | Resumen del diagnóstico avanzado (por ejemplo "Sin acción requerida"). Los atributos traen el detalle por sistema y subsistema con sus códigos de falla. |
-| Problema de diagnóstico | `binary_sensor` (problema) | Se enciende si cualquier sistema reporta una falla. |
-| Problema de motor y transmisión / ABS / StabiliTrak / airbags / emisiones / sistema OnStar | 6 `binary_sensor` (problema) | Uno por sistema. Si el auto no manda ese sistema queda en `desconocido`, **no** en "sin problema". |
-| Volcar diagnóstico | `button` | Guarda en `/config/onstar_uy_dump.json` lo que el servidor devuelve para tu auto, **sin VIN ni coordenadas**. Solo lectura. Viene **deshabilitado**: se activa a mano desde la entidad. Sirve para pedir soporte o ver qué datos entrega tu vehículo. |
+### Arranque remoto
 
-Notas:
+- Los botones **Arranque remoto** y **Cancelar arranque remoto** se habilitan por defecto cuando el modelo informado es Onix; requieren un vehículo y plan compatibles. Para otros modelos, la opción está en **Reconfigurar**, siempre que la función esté disponible en myChevrolet. Se respetan las deshabilitaciones expresas.
+- No se requiere escribir una frase de aceptación experimental.
+- El sensor **Sesión de arranque estimada restante** cuenta 15 minutos desde la confirmación del proveedor y finaliza cuando se confirma la cancelación. No es telemetría del motor ni confirma su estado físico.
+- Una orden física nunca se reenvía automáticamente. Las consultas de confirmación pueden renovar la autenticación y continuar sobre la misma orden, dentro del plazo original. Las órdenes confirmadas no generan un bloqueo adicional; las realmente inciertas conservan una precaución temporal.
 
-- La versión original aclara que los sensores de "presión recomendada" no son presión medida. Los sensores de neumáticos de este fork **sí** son medición real: el servidor de Uruguay entrega la presión de las 4 ruedas dentro de `healthstatus`, y la integración original la descartaba. En pruebas con un Onix, los valores coinciden con la app de myChevrolet con una diferencia de ±1 PSI. La fecha del dato es la del último refresco, no la de la medición.
-- El diagnóstico avanzado también viene de `healthstatus` (6 sistemas, 24 subsistemas).
-- No se agregaron ni se cambiaron los botones de bloqueo/desbloqueo, luces y bocina.
-- Las pruebas históricas de diagnóstico y las pruebas de Home Assistant siguen disponibles en `tests/`. GitHub Actions se mantiene deshabilitado en este repositorio.
-
-## Instalación de la pre-release
-
-Desde **Ajustes → Marketplace**, agregá `https://github.com/zeus229/onstar-chevrolet-argentina` como repositorio personalizado de tipo **Integración** y elegí `v0.8.4rc3`. Si ya tenés la integración con el dominio `onstar_uy`, respaldá la configuración y seguí el [procedimiento de actualización](docs/RELEASE-PREFLIGHT.md) sin borrar ni recrear la entrada.
-
-Los botones **Arranque remoto** y **Cancelar arranque remoto** se habilitan por defecto cuando el modelo informado es Onix. Requieren un vehículo y plan compatibles; para otros modelos, usá **Reconfigurar** solo si myChevrolet ofrece esa función para tu vehículo. Las deshabilitaciones expresas se conservan. No se reenvía ninguna orden de motor automáticamente; la renovación de sesión durante la confirmación solo continúa consultando la orden original. Gracias a Diego por los hallazgos y las pruebas de regresión de conectividad, consulta de resultados y autenticación.
-
-## Recomendaciones de uso
-
-- **Cuidar la batería de 12 V.** El auto entra en hibernación después de unas 4 o 5 solicitudes seguidas con el motor apagado. Conviene **desactivar la solicitud automática de datos** (Reconfigurar) y actualizar por eventos, por ejemplo con una automatización que dispare el botón **Actualizar datos** al conectar y desconectar Android Auto o Bluetooth del auto. En la desconexión, esperar unos 45 s antes de pedir la actualización.
-- No bajar el intervalo de consulta de 30 minutos: por debajo, el servidor puede responder HTTP 429.
-- Después de actualizar a mano o desde HACS, revisar que las entidades nuevas sigan existiendo: una actualización de HACS desde el repositorio original **pisa** estos cambios.
-
-## Qué NO incluye este repositorio
-
-Los sensores de plantilla, la tarjeta del auto en el dashboard y las automatizaciones propias de Diego (consumo y repostaje con Drivvo, saldo de combustible, estacionamiento) viven en su configuración de HA y no forman parte de la integración.
-
-## Cambios de la base de Diego respecto del original
-
-Siete commits sobre `v0.8.3` de `dgg006/onstar-chevrolet-uruguay`: botón de volcado de diagnóstico, diagnóstico avanzado (sensor general y problema general), fecha del último cambio de aceite, presión por rueda y un binary sensor de problema por sistema; más los tests correspondientes. La comparación completa está en [`main...release/diego`](https://github.com/dcupaiolo/onstar-chevrolet-uruguay/compare/main...release/diego).
-
-La base de Diego se preparó con asistencia de IA (Claude) y fue revisada por su autor. Las mejoras de Argentina se detallan en el [CHANGELOG](CHANGELOG.md).
-
----
-
-## Documentación de la integración regional
-
-<img src="https://raw.githubusercontent.com/dgg006/onstar-chevrolet-uruguay/main/custom_components/onstar_uy/brand/icon.png" alt="Icono de OnStar Chevrolet Uruguay" width="96" height="96">
-
-Integración comunitaria de Chevrolet OnStar para Home Assistant, instalable mediante HACS.
-
-**Usa el servicio regional de OnStar; se comprobó con cuentas en Uruguay y con un Onix en Argentina.** Las funciones disponibles dependen del vehículo, la cuenta y el plan contratado. No es una integración oficial de GM, Chevrolet ni OnStar.
-
-## Configuración del cliente móvil
-
-Esta distribución no incluye la clave de firma del cliente. Proporcionarla en **Configuración avanzada** o en el archivo privado de Home Assistant indicado en la [guía del cliente móvil](docs/CLAVE-CLIENTE.md) y en el [procedimiento de actualización](docs/RELEASE-PREFLIGHT.md).
-
-## Funciones
-
-- Combustible, autonomía, kilometraje, aceite y otros diagnósticos disponibles.
-- Ubicación y solicitud de actualización de datos al vehículo.
-- Bloquear y desbloquear puertas.
-- Activar y detener destellos de luces y bocina.
-- Arranque remoto y cancelación en vehículos y planes compatibles; contador estimado de 15 minutos.
-- Sensores experimentales de ventanas y cierres, que muestran desconocido si no hay datos.
-
-Los comandos de luces y bocina usan la duración predeterminada de la app. Los botones de apagado permiten detenerlos antes y comparten la orden de cancelación, que puede detener ambas acciones. Una orden no se reenvía automáticamente si su resultado es incierto.
-
-El resultado de una orden de bloqueo no se presenta como el estado actual de las puertas. Los sensores de presión recomendada no representan presión medida de neumáticos. Los campos ausentes no se convierten en cero ni en cerrado; las referencias en cero recibidas del servidor tampoco acreditan una medición de presión.
+Utilizar únicamente en condiciones de seguridad compatibles con el manual del vehículo, al aire libre y con comprobación del estado físico. No utilizar como mecanismo de parada de emergencia. Ver [operación del registro local](docs/ENGINE-SAFETY.md) y [contador estimado](docs/ESTIMATED-SESSION.md).
 
 ## Requisitos
 
 - Home Assistant 2026.10.0 o posterior.
-- HACS instalado y configurado, para la instalación desde HACS.
-- Cuenta de myChevrolet con el vehículo asociado y un plan OnStar que habilite las funciones utilizadas.
+- Marketplace (desde HA 2026.11) o HACS compatible, configurado para acceder al repositorio.
+- Cuenta de myChevrolet con vehículo asociado y plan OnStar que habilite las funciones utilizadas.
+- Configuración privada válida del cliente móvil regional. **La clave de firma no se distribuye con el proyecto** y no es la contraseña de la cuenta.
 
-## Acceso directo en Marketplace / HACS
+## Instalación
 
-[![Abrir repositorio](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=zeus229&repository=onstar-chevrolet-argentina&category=integration)
+[![Abrir repositorio en Home Assistant](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=zeus229&repository=onstar-chevrolet-argentina&category=integration)
 
-## Configuración
+1. En **Ajustes → Marketplace**, agregar `https://github.com/zeus229/onstar-chevrolet-argentina` como repositorio personalizado de tipo **Integración**.
+2. Incluir versiones preliminares y seleccionar `v0.8.4rc3`. Descargar e instalar. Reiniciar Home Assistant.
+3. En **Ajustes → Dispositivos y servicios → Agregar integración**, buscar **OnStar Chevrolet Argentina**.
+4. Ingresar correo y contraseña de myChevrolet. Configurar de forma privada el cliente móvil desde **Configuración avanzada** o mediante `onstar_uy_private.json` junto a `configuration.yaml`. Consultar [configuración del cliente](docs/CLAVE-CLIENTE.md).
+5. Seleccionar el vehículo si la cuenta tiene más de uno.
 
-1. Ir a **Ajustes → Dispositivos y servicios → Agregar integración**.
-2. Buscar **OnStar Chevrolet Argentina**.
-3. Ingresar el correo y la contraseña de myChevrolet. Proporcionar la configuración privada del cliente si todavía no está instalada.
-4. Si hay un solo vehículo, se selecciona automáticamente. Si hay varios, elegir uno de la lista.
+No requiere MQTT ni un emulador. No pide ingresar manualmente el VIN ni PIN en el flujo regional comprobado. Se admite una cuenta y un vehículo seleccionado por instancia.
 
-No requiere ingresar el VIN manualmente, configurar MQTT ni usar un emulador. No pide PIN: el acceso regional y los controles se comprobaron sin él. Las cuentas que exijan otro método de autenticación todavía no están verificadas. Esta versión permite una cuenta y un vehículo seleccionado por instancia.
+**Importante para instalaciones nuevas:** el arranque remoto requiere además un registro local SQLite válido. Si no está provisionado, los controles de motor no pueden enviar órdenes. Consultar el procedimiento administrativo de [provisión inicial](docs/ENGINE-SAFETY.md#habilitación-inicial--provisión-única). No eliminar ni recrear un registro existente para resolver un error.
 
-Las instalaciones anteriores conservan su configuración. También se admite el archivo opcional `onstar_uy_private.json`; una modificación explícita desde la configuración avanzada tiene prioridad. Las modificaciones guardadas en Home Assistant sobreviven a las actualizaciones por HACS. No incluir información de la cuenta o el vehículo en archivos de distribución ni incidencias.
+### Actualización y migración
 
-## Actualización y opciones
+Si ya utilizás este repositorio, instalar las nuevas versiones desde Marketplace sin eliminar ni recrear la integración. Mantener la configuración privada y respaldar los datos antes de actualizar.
 
-En instalaciones nuevas, los datos se solicitan al vehículo cada 30 minutos. Las instalaciones existentes conservan su intervalo configurado. El botón **Actualizar datos** permite una solicitud manual. El servidor puede entregar información anterior: cada lectura conserva la fecha informada por el vehículo.
+Si utilizás otra distribución con dominio `onstar_uy`, Marketplace puede impedir la instalación porque el directorio pertenece a otro repositorio. Consultar [migración y actualización](docs/RELEASE-PREFLIGHT.md) antes de desinstalar: hacerlo puede eliminar la entrada y sus entidades. No gestionar simultáneamente el mismo dominio desde dos repositorios.
 
-Si OnStar rechaza las credenciales, Home Assistant detiene los reintentos automáticos y solicita ingresar nuevamente la contraseña. Se conservan el vehículo y los ajustes existentes. Los errores de conexión se reintentan sin solicitar otra contraseña.
+## Configuración y uso cotidiano
 
-Desde **Reconfigurar** se puede cambiar la contraseña, el intervalo —mínimo 5 minutos— y la solicitud automática de datos nuevos. Si esta última se desactiva, se siguen consultando los datos guardados por GM y se conserva el botón de actualización manual.
+En **Reconfigurar** se puede cambiar la contraseña, intervalo de consulta (mínimo permitido de 5 minutos), solicitud automática de datos nuevos y disponibilidad del arranque remoto.
 
-En **Configuración avanzada** se puede ajustar el identificador, la clave y la versión de la aplicación. Cambiar el identificador exige ingresar su clave correspondiente. La clave se muestra oculta y vacía en el formulario: dejarla vacía conserva la actual. Antes de guardar se valida el acceso y que el vehículo siga perteneciendo a la cuenta, sin enviar comandos. Si falla, la configuración anterior permanece intacta. El icono del auto está incluido en la integración.
+- El intervalo inicial es de 30 minutos; se recomienda no reducirlo para evitar HTTP 429 y consumo de batería. El vehículo puede entrar en hibernación tras varias solicitudes consecutivas con el motor apagado.
+- Si se desactiva la solicitud automática al vehículo, se siguen consultando los datos guardados por GM. El botón **Actualizar datos** permite solicitar una lectura nueva cuando sea necesario. También se pueden usar eventos como la conexión o desconexión de Android Auto o Bluetooth.
+- Si falla la solicitud de datos nuevos, la integración intenta recuperar las lecturas guardadas y, si tampoco responde, conserva las últimas lecturas disponibles en Home Assistant. No las presenta como mediciones nuevas.
+- Si se rechazan las credenciales, se solicita reautenticación. Las solicitudes concurrentes comparten la renovación del token.
+- Los controles pueden demorar más de un minuto. No pulsar repetidamente ante errores o resultados inciertos. Verificar el vehículo y utilizar los controles oficiales cuando corresponda.
 
-Los decimales de presentación se pueden ajustar en Home Assistant; los valores almacenados mantienen su precisión.
+En **Configuración avanzada** se puede ajustar el identificador, la clave y la versión del cliente. Cambiar el identificador requiere su clave correspondiente. Dejar vacía la clave conserva la configuración existente. Los cambios se validan sin enviar órdenes físicas antes de guardarse.
 
-## Compatibilidad y limitaciones
+## Compatibilidad y pruebas
 
-| Función | Estado |
+| Función | Resultado |
 |---|---|
-| Acceso al servidor de Uruguay | Comprobado |
-| Diagnósticos, ubicación y actualización | Comprobados |
-| Comandos de puertas, luces y bocina | Comprobados |
-| Arranque y cancelación en Onix Premier 2025, Argentina | Comprobados físicamente en RC1; RC3 en observación |
-| Lectura del estado de ventanas y bloqueos | Experimental; sin datos en el vehículo de prueba |
-| Otros modelos, planes y cuentas | Depende de los datos y permisos que entregue OnStar |
-| Otros países de Latinoamérica distintos de Argentina y Uruguay | Sin verificar |
+| Autenticación regional y acceso a datos | Comprobados en Argentina y Uruguay. |
+| Combustible, autonomía, kilometraje, ubicación y actualización | Comprobados. |
+| Presión medida de los cuatro neumáticos | Comprobada con un Onix; comparación con myChevrolet con diferencia de ±1 PSI según las pruebas documentadas. |
+| Diagnóstico y mantenimiento | Lecturas y diagnóstico avanzado comprobados; los datos disponibles varían según el vehículo. |
+| Bloqueo y desbloqueo, luces y bocina | Comprobados en el desarrollo regional. |
+| Arranque remoto y cancelación | Comprobados físicamente en Onix Premier 2025, Argentina, con RC1. RC3 en observación. |
+| Contador de 15 minutos | Validado mediante pruebas automatizadas; comprobación de uso de RC3 pendiente. |
+| Instalación y actualizaciones desde Marketplace | Instalación inicial y actualización a RC3 comprobadas. El cotejo tras la migración inicial conservó los 49 entity IDs, sin faltantes ni duplicados. |
+| Ventanas y estado físico de cierres | Experimentales; sin datos en el vehículo de prueba. |
+| Otros modelos, planes y cuentas | Sujetos a compatibilidad y permisos de OnStar. |
+| Otros países de Latinoamérica | Sin verificar, salvo Argentina y Uruguay. |
 
-Que el servidor anuncie una capacidad no garantiza que entregue una lectura. Los sensores experimentales se pueden desactivar individualmente.
+### Pruebas de software de RC3
 
-## Demoras y errores de OnStar
+Según el informe de validación del commit `39b276c`, se superaron **165 pruebas offline y 9 con Home Assistant Core (174 en total)**, además de una revisión independiente. Cubren sensores, configuración, autenticación, recuperación de lecturas, renovación de sesión durante la confirmación, exclusión de comandos duplicados, persistencia y contador. Las pruebas con transporte simulado no sustituyen una comprobación física del vehículo.
 
-- Los controles pueden tardar más de un minuto. La integración espera hasta 180 segundos y consulta el resultado cada 5 segundos; no vuelve a enviar la orden física.
-- Un resultado no confirmado no equivale a que el auto esté bloqueado o desbloqueado. Comprobar el vehículo si la acción es importante.
-- Si aparece HTTP 429, el servicio está limitando solicitudes. Evitar pulsar repetidamente, aumentar el intervalo o desactivar temporalmente la solicitud automática de datos nuevos desde Reconfigurar.
-- Si también falla myChevrolet, comprobar cobertura, estado del servicio y permisos del plan. Cambiar la configuración del cliente no soluciona por sí solo un problema de comunicación con el vehículo.
-- Las fechas de las lecturas corresponden a los datos entregados por GM, que pueden ser anteriores a la última consulta.
+Las pruebas están en `tests/`. Ver [CHANGELOG](CHANGELOG.md) para el historial de versiones.
 
-## Desinstalación
+## Privacidad, soporte y desinstalación
 
-Solo para desinstalar, eliminar la entrada de OnStar Chevrolet en Ajustes → Dispositivos y servicios. Después se pueden quitar sus archivos desde Marketplace y reiniciar Home Assistant. Esto elimina la configuración de esta integración en HA; no cancela la cuenta ni el plan de OnStar.
+Las credenciales personales y la configuración privada del cliente se guardan en Home Assistant. No compartir contraseñas, claves, tokens, VIN, ubicación ni copias de seguridad. Ver [SECURITY.md](SECURITY.md).
 
-## Instalación sin HACS
+Para informar problemas, abrir un [issue](https://github.com/zeus229/onstar-chevrolet-argentina/issues) indicando versión de la integración, versión de Home Assistant, país, modelo y mensaje de error sin datos privados.
 
-Copiar `custom_components/onstar_uy` a la carpeta `custom_components` de Home Assistant, reiniciar y agregar la integración desde la interfaz.
+La integración no incluye tarjetas Lovelace ni automatizaciones personales. Cada usuario puede crear su propio panel usando las entidades disponibles.
 
-## Reconocimientos
+Para desinstalar definitivamente, eliminar la entrada en **Ajustes → Dispositivos y servicios** y retirar los archivos desde Marketplace. Esta operación elimina la configuración de la integración en HA; no cancela el plan OnStar.
 
-Durante el desarrollo se consultaron estos proyectos para contrastar rutas de la API, formatos de comandos, seguimiento de solicitudes, tiempos de espera y límites de consulta:
+## Créditos y licencia
 
-- [BigThunderSR/OnStarJS](https://github.com/BigThunderSR/OnStarJS): referencia técnica sobre comandos y respuestas de OnStar.
-- [BigThunderSR/onstar2mqtt](https://github.com/BigThunderSR/onstar2mqtt): referencia sobre el funcionamiento de las consultas, las demoras y los límites del servicio.
-- [samrum/OnStarJS](https://github.com/samrum/OnStarJS): biblioteca original y antecedente del trabajo comunitario sobre la API.
+Proyecto comunitario bajo licencia MIT, derivado de [dgg006/onstar-chevrolet-uruguay](https://github.com/dgg006/onstar-chevrolet-uruguay) y [dcupaiolo/onstar-chevrolet-uruguay](https://github.com/dcupaiolo/onstar-chevrolet-uruguay). Se conserva la atribución a sus autores y colaboradores, incluidos los aportes de diagnóstico, presión de neumáticos y pruebas de robustez.
 
-Gracias a sus autores y colaboradores por compartir su trabajo y documentar el comportamiento de OnStar. La investigación de la autenticación y del servicio regional uruguayo se realizó también mediante el análisis de myChevrolet y comprobaciones con un vehículo real.
+Referencias técnicas: [OnStarJS](https://github.com/samrum/OnStarJS), [OnStarJS2](https://github.com/BigThunderSR/OnStarJS) y [onstar2mqtt](https://github.com/BigThunderSR/onstar2mqtt). Desarrollo y documentación con asistencia de IA. Consultar [bases y sincronización](docs/UPSTREAM.md) para detalles de mantenimiento.
 
-### Asistencia de IA
-
-Esta integración se desarrolló con asistencia de **ChatGPT (OpenAI)** para investigar el protocolo regional, escribir y revisar código, preparar pruebas y redactar documentación. Las comprobaciones de los controles con el vehículo real se realizaron con la colaboración de su propietario.
-
-## Privacidad y soporte
-
-Las credenciales personales se guardan en la configuración de tu Home Assistant y se envían a GM mediante HTTPS. Los tokens se conservan en memoria. No se registran contraseñas, tokens ni cuerpos de respuesta.
-
-Para informar un problema, indicar versiones, país y mensaje de error, sin contraseñas, tokens, VIN ni ubicación. Consultar [SECURITY.md](SECURITY.md) y [CHANGELOG.md](CHANGELOG.md).
-
-Los nombres Chevrolet y OnStar y el emblema de Chevrolet identifican los servicios compatibles y no implican afiliación ni aprobación de sus propietarios. La licencia del código no concede derechos sobre esas marcas.
+Los nombres y emblemas de Chevrolet y OnStar identifican los servicios compatibles y no implican afiliación ni aprobación de sus propietarios.

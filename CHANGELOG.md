@@ -2,7 +2,7 @@
 
 ## v0.8.4rc3 — robustez de consultas y arranque remoto
 
-Instalada desde Marketplace el 9 de diciembre de 2026; el propietario confirmó que desaparecieron los avisos experimentales. En observación de uso; no es una versión estable.
+Instalada desde Marketplace el 9 de diciembre de 2026; el propietario confirmó que desaparecieron los avisos experimentales. En observación de uso; no es una versión estable. Validación informada para el commit 39b276c: 165 pruebas offline y 9 con Home Assistant Core, más revisión independiente.
 
 - Si falla la solicitud de datos nuevos, se consulta la caché regional y, si tampoco responde, se conservan las últimas lecturas disponibles en Home Assistant. Un rechazo de autenticación sigue solicitando reautenticación.
 - Un HTTP 401 durante la confirmación permite renovar una vez y consultar la misma orden dentro del plazo original. Las consultas concurrentes comparten la renovación y los controles físicos no se reenvían.
@@ -19,7 +19,7 @@ Instalada desde Marketplace el 9 de diciembre de 2026; el propietario confirmó 
 - La exclusión de arranque/cancelación es compartida por VIN entre clientes y entradas durante la vida del proceso. Recargar la entrada o cancelar la espera no libera una orden cuyo hilo sigue enviando o consultando el resultado; otros VIN permanecen independientes.
 - Regresión offline con unload/setup, transporte falso y cancelación de la espera/future durante POST y consulta de historial. La exclusión en memoria no persiste entre reinicios; el journal durable conserva los intentos pendientes. Arranque y cancelación comprobados físicamente por el propietario en Argentina el 9 de diciembre de 2026.
 
-## 0.8.3-diego.1 (fork de dcupaiolo)
+## 0.8.3-diego.1 — base histórica
 
 - Presión medida por rueda (4 sensores, kPa; HA los muestra en PSI).
 - Diagnóstico avanzado: sensor general, binary sensor de problema general y uno por sistema (6).
