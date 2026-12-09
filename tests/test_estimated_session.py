@@ -106,8 +106,9 @@ class SessionTests(unittest.TestCase):
                 c._request.side_effect = [(202, '{"requestId":"fake-id"}'), failure]
                 with self.assertRaises(client.OnStarError): self.command(action, c)
                 self.assertEqual(self.journal.estimated_session_end(VIN), 1900)
-                self.journal.reconcile(VIN, self.journal.inspect(VIN)[0][0],
-                    acknowledgement='VERIFIQUE PRESENCIALMENTE Y RECONCILIE LA ORDEN')
+                if self.journal.inspect(VIN)[0][3] == 0:
+                    self.journal.reconcile(VIN, self.journal.inspect(VIN)[0][0],
+                        acknowledgement='VERIFIQUE PRESENCIALMENTE Y RECONCILIE LA ORDEN')
                 self.assertEqual(self.journal.estimated_session_end(VIN), 1900)
 
     def _held_ui_read_at_success(self, action, reader_vin, *, revoke=False):

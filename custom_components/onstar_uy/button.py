@@ -14,7 +14,7 @@ except ImportError:  # unit tests run without Home Assistant installed
     DIAGNOSTIC = "diagnostic"
 
 from . import DOMAIN
-from .client import OnStarAuthError, OnStarError
+from .client import OnStarAuthError, OnStarError, OnStarRejectedError
 
 REMOTE_START_OPTION = "remote_start_pilot"
 REMOTE_START_ACK = "ACEPTO PILOTO NO VALIDADO"
@@ -74,6 +74,9 @@ class OnStarControlButton(ButtonEntity):
             if result != "PROVEEDOR_CONFIRMADO_MOTOR_NO_VERIFICADO":
                 raise OnStarError("Confirmación de proveedor inválida")
             self._result = result
+        except OnStarRejectedError:
+            self._result = "RECHAZADO_POR_PROVEEDOR"
+            raise HomeAssistantError("El proveedor rechazó la orden; no se repitió") from None
         except OnStarAuthError:
             self._result = "AUTENTICACION_REQUERIDA"
             self._entry.async_start_reauth(self.hass)
@@ -81,7 +84,8 @@ class OnStarControlButton(ButtonEntity):
         except Exception:
             self._result = "NO_CONFIRMADO"
             raise HomeAssistantError("No se pudo confirmar la orden; pudo ejecutarse y no se repitió. "
-                                     "Revisá el registro durable: un pendiente requiere reconciliación humana") from None
+                                     "Precaución temporal durable de 30 minutos; después sólo una nueva "
+                                     "pulsación explícita puede enviar otra orden. No verifica el motor") from None
         finally:
             self._control_lock.release()
             self.async_write_ha_state()

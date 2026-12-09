@@ -42,7 +42,8 @@ _ENGINE_LOCKS: dict[str, threading.Lock] = {}
 _ENGINE_LOCKS_GUARD = threading.Lock()
 _JOURNAL_LOCKS: dict[str, threading.Lock] = {}
 _JOURNAL_LOCKS_GUARD = threading.Lock()
-ENGINE_STORAGE_WAIT = 5.0  # Per pre-dispatch phase; not a provider/SUCCESS deadline.
+ENGINE_STORAGE_WAIT = 5.0  # Every local storage phase, including after dispatch.
+ENGINE_PRECAUTION = 30 * 60  # Local uncertainty window, NOT physical engine state.
 
 
 def _engine_lock_for(vin: str):
@@ -64,36 +65,30 @@ def _journal_access(path, *, reader=False, cancelled=None, deadline=None):
     also coordinates current-code CLI/other processes before opening SQLite.
     Never acquire a VIN/worker lock from here: the ordering is VIN -> file only.
     An old CLI does not honor this new lock: stop Core before CLI/rollback as before.
-    Pre-dispatch callers supply cancellation/deadline without holding the POST
-    gate. Post-dispatch evidence/confirmation deliberately has no such policy:
-    revocation must not discard a received SUCCESS or its original timestamp.
+    Every phase has a deadline. Failure to persist evidence leaves the original
+    durable precaution intact; no storage wait may retain a worker indefinitely.
     """
     path = Path(path).resolve()
     with _JOURNAL_LOCKS_GUARD:
         lock = _JOURNAL_LOCKS.setdefault(str(path), threading.Lock())
-    bounded = cancelled is not None or deadline is not None
-    if bounded:
-        while True:
-            _check_storage_wait(cancelled, deadline)
-            if lock.acquire(timeout=0.05):
-                break
-    else:
-        lock.acquire()
+    if deadline is None:
+        deadline = time.monotonic() + ENGINE_STORAGE_WAIT
+    while True:
+        _check_storage_wait(cancelled, deadline)
+        if lock.acquire(timeout=0.05):
+            break
     try:
         _check_storage_wait(cancelled, deadline)
         fd = os.open(str(path) + ".access.lock", os.O_CREAT | os.O_RDWR, 0o600)
         with os.fdopen(fd, "a+b") as handle:
             mode = fcntl.LOCK_SH if reader else fcntl.LOCK_EX
-            if bounded:
-                while True:
-                    _check_storage_wait(cancelled, deadline)
-                    try:
-                        fcntl.flock(handle, mode | fcntl.LOCK_NB)
-                        break
-                    except BlockingIOError:
-                        time.sleep(0.05)
-            else:
-                fcntl.flock(handle, mode)
+            while True:
+                _check_storage_wait(cancelled, deadline)
+                try:
+                    fcntl.flock(handle, mode | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    time.sleep(0.05)
             _check_storage_wait(cancelled, deadline)
             yield
     finally:
@@ -106,6 +101,10 @@ class OnStarError(Exception):
 
 class OnStarAuthError(OnStarError):
     """The token endpoint rejected the stored credentials."""
+
+
+class OnStarRejectedError(OnStarError):
+    """Explicit provider rejection, not evidence of physical engine state."""
 
 
 def canonical_vin(vin):
@@ -121,8 +120,9 @@ def canonical_vin(vin):
 class EngineJournal:
     """Local safety ledger, shared by ALL accounts. Never automatically provision/reset.
 
-    SQLite FULL commits and a fresh read precede POST. A pending row blocks until
-    verified provider SUCCESS or explicit human reconciliation; rows are retained.
+    SQLite FULL commits and a fresh read precede POST. Execution locks and durable
+    uncertainty are separate. Pending expires locally, never by command replay.
+    Version-1 rows are retained for old clients and rollback compatibility.
     Advisory file locks cover worker lifetime and human reconciliation across processes.
     """
 
@@ -221,14 +221,83 @@ class EngineJournal:
             return db.execute("SELECT attempt, action, request_id, resolved FROM attempts "
                               "WHERE vin=? ORDER BY rowid DESC", (vin,)).fetchall()
 
+    @staticmethod
+    def _expire(db, vin):
+        # Additive v1 migration. Missing legacy timestamps start a FULL precaution
+        # on first observation; never infer age from rowid, mtime or old SUCCESS.
+        db.execute("CREATE TABLE IF NOT EXISTS engine_windows ("
+                   "attempt TEXT PRIMARY KEY NOT NULL, observed_at REAL NOT NULL, "
+                   "expires_at REAL NOT NULL, outcome TEXT NOT NULL)")
+        now = time.time()
+        if not math.isfinite(now) or not 0 <= now <= 253402298999:
+            raise ValueError()
+        rows = db.execute("SELECT attempt FROM attempts WHERE vin=? AND resolved=0", (vin,)).fetchall()
+        for (attempt,) in rows:
+            window = db.execute("SELECT observed_at, expires_at, outcome FROM engine_windows "
+                                "WHERE attempt=?", (attempt,)).fetchone()
+            if window is None:
+                db.execute("INSERT INTO engine_windows VALUES (?,?,?,?)",
+                           (attempt, now, now + ENGINE_PRECAUTION, "uncertain"))
+                continue
+            observed, expires, outcome = window
+            if (not isinstance(observed, (int, float)) or not math.isfinite(observed)
+                    or not isinstance(expires, (int, float)) or not math.isfinite(expires)
+                    or not 0 <= observed <= expires <= 253402300799
+                    or expires - observed < ENGINE_PRECAUTION
+                    or outcome not in {"uncertain", "expired", "rejected"}):
+                raise ValueError()
+            if now < observed:
+                # Clock rollback: restart a FULL precaution, never expire early.
+                db.execute("UPDATE engine_windows SET observed_at=?, expires_at=? WHERE attempt=?",
+                           (now, now + ENGINE_PRECAUTION, attempt))
+            elif now >= expires:
+                db.execute("UPDATE attempts SET resolved=1 WHERE attempt=? AND resolved=0", (attempt,))
+                db.execute("UPDATE engine_windows SET outcome='expired' WHERE attempt=?", (attempt,))
+
+    def recover_local(self, vin):
+        """Offline expiration only. Never runs beneath a surviving POST worker."""
+        vin = canonical_vin(vin)
+        with self.worker(vin):
+            with self._db() as db:
+                self._expire(db, vin)
+
+    def defer_uncertainty(self, vin, attempt, *, cancelled=None):
+        """Anchor uncertainty to the last worker observation, not waiter lifetime."""
+        with self._db(cancelled=cancelled) as db:
+            row = db.execute("SELECT resolved FROM attempts WHERE vin=? AND attempt=?",
+                             (vin, attempt)).fetchone()
+            if row == (0,):
+                now = time.time()
+                if not math.isfinite(now) or not 0 <= now <= 253402298999:
+                    raise ValueError()
+                if db.execute("UPDATE engine_windows SET observed_at=?, expires_at=? "
+                              "WHERE attempt=?", (now, now + ENGINE_PRECAUTION, attempt)).rowcount != 1:
+                    raise ValueError()
+
+    def reject(self, vin, attempt):
+        with self._db() as db:
+            if db.execute("UPDATE attempts SET resolved=1 WHERE vin=? AND attempt=? AND resolved=0",
+                          (vin, attempt)).rowcount != 1:
+                raise ValueError()
+            db.execute("UPDATE engine_windows SET outcome='rejected' WHERE attempt=?", (attempt,))
+        if self.inspect(vin)[0][3] != 1:
+            raise OnStarError("Rechazo durable no verificado")
+
     def reserve(self, vin, action, *, cancelled=None, deadline=None):
         attempt = uuid.uuid4().hex
+        with self._db(cancelled=cancelled, deadline=deadline) as db:
+            self._expire(db, vin)
+        # Commit conservative legacy timestamps even when admission is denied.
+        # The caller's worker lock spans both transactions.
         with self._db(cancelled=cancelled, deadline=deadline) as db:
             rows = db.execute("SELECT attempt, resolved FROM attempts WHERE vin=? "
                               "ORDER BY rowid DESC", (vin,)).fetchall()
             if any(row[1] == 0 for row in rows):
                 raise ValueError()
             db.execute("INSERT INTO attempts(attempt,vin,action) VALUES (?,?,?)", (attempt, vin, action))
+            now = time.time()
+            db.execute("INSERT INTO engine_windows VALUES (?,?,?,?)",
+                       (attempt, now, now + ENGINE_PRECAUTION, "uncertain"))
         if self.inspect(vin, cancelled=cancelled, deadline=deadline)[0] != (attempt, action, None, 0):
             raise OnStarError("No se pudo verificar el marcador durable")
         return attempt
@@ -438,6 +507,7 @@ class OnStarClient:
         self._engine_gate = threading.RLock()
         self._engine_journal = None
         self._engine_revoked = False
+        self._engine_dispatched = None
 
     def configure_engine_storage(self, path):
         # A new client has no in-flight admission; never initialize storage here.
@@ -457,17 +527,20 @@ class OnStarClient:
             pass
 
     def recover_engine(self, vin):
-        """One history GET only. Never authenticate (token POST), dispatch or clear.
+        """At most one original-history GET; no authentication or command replay.
 
-        Existing ordinary read-only setup may authenticate separately. If no
-        requestId survived the crash, only local/presential reconciliation is possible.
+        First expire local precaution, never beneath a surviving worker. Without
+        a persisted requestId, uncertainty can only expire locally.
         """
         vin = canonical_vin(vin)
         if self._engine_journal is None:
             raise OnStarError("Registro durable no configurado")
+        self._engine_journal.recover_local(vin)
         rows = self._engine_journal.inspect(vin)
+        if rows and rows[0][3] == 1:
+            return "PRECAUCION_FINALIZADA_MOTOR_NO_VERIFICADO"
         if not rows or rows[0][3] != 0 or rows[0][2] is None:
-            raise OnStarError("Sin requestId pendiente; requiere verificación humana")
+            raise OnStarError("Sin requestId pendiente; sólo precaución temporal local")
         if not self._token or time.monotonic() >= self._expires:
             raise OnStarAuthError("Se requiere sesión de lectura vigente; recuperación no autentica")
         _, action, request_id, _ = rows[0]
@@ -583,13 +656,24 @@ class OnStarClient:
                 if not math.isfinite(timeout) or timeout < 0 or not math.isfinite(interval) or interval <= 0:
                     raise ValueError()
                 journal = self._engine_journal
+                timeout = min(timeout, 180.0)
             with journal.worker(vin):
                 # Never retain the POST/revocation gate while waiting on storage.
                 # A cancelled pre-dispatch wait cannot authenticate or send.
                 attempt = journal.reserve(vin, action, cancelled=lambda: self._engine_revoked,
                                           deadline=time.monotonic() + ENGINE_STORAGE_WAIT)
-                self._control(vin, action, timeout, interval, engine_attempt=attempt)
+                try:
+                    self._control(vin, action, timeout, interval, engine_attempt=attempt)
+                except Exception:
+                    try:
+                        journal.defer_uncertainty(vin, attempt, cancelled=lambda:
+                            self._engine_revoked and self._engine_dispatched != attempt)
+                    except OnStarError:
+                        pass  # Original committed window still blocks; never resend.
+                    raise
             return "PROVEEDOR_CONFIRMADO_MOTOR_NO_VERIFICADO"
+        except OnStarRejectedError:
+            raise OnStarRejectedError("Proveedor rechazó la orden; no se repitió") from None
         except OnStarAuthError:
             raise OnStarAuthError("Autenticación requerida; no se repitió la orden") from None
         except Exception:
@@ -622,6 +706,10 @@ class OnStarClient:
             # The VIN worker/flock still excludes reconciliation/new commands.
             # Validate outside the POST gate: bounded/revocable storage waits must
             # not block revoke_engine/unload. The durable marker is never cleared.
+            # Refresh after authentication: a slow login must not consume the
+            # precaution reserved for an uncertain command submission.
+            self._engine_journal.defer_uncertainty(
+                vin, engine_attempt, cancelled=lambda: self._engine_revoked)
             if self._engine_journal.inspect(
                     vin, cancelled=lambda: self._engine_revoked,
                     deadline=time.monotonic() + ENGINE_STORAGE_WAIT)[0] != (engine_attempt, action, None, 0):
@@ -631,6 +719,7 @@ class OnStarClient:
             with self._engine_gate:
                 if self._engine_revoked:
                     raise OnStarError("Sesión revocada; sin envío nuevo")
+                self._engine_dispatched = engine_attempt
                 status, body = self._request(path, data=data, token=token, method="POST")
         else:
             status, body = self._request(path, data=data, token=token, method="POST")
@@ -644,6 +733,10 @@ class OnStarClient:
                 known_id = None
             if isinstance(known_id, str) and known_id:
                 self._engine_journal.remember_request(vin, engine_attempt, known_id)
+        if engine and status in (400, 401, 403, 404, 422) and not known_id:
+            self._engine_journal.reject(vin, engine_attempt)
+            if status not in (401, 403):
+                raise OnStarRejectedError("Proveedor rechazó la orden; no se repitió")
         if status in (401, 403):
             self._token = None
             raise OnStarAuthError("Autenticación requerida; no se repitió la orden")
@@ -676,15 +769,24 @@ class OnStarClient:
                     estimated_end = time.time() + 15 * 60 if action == "start_engine" else None
                     self._engine_journal.confirm_provider(vin, engine_attempt, estimated_end=estimated_end)
                 return result
+            if engine and result == "FAILED":
+                self._engine_journal.reject(vin, engine_attempt)
+                raise OnStarRejectedError("Proveedor rechazó la orden; no se repitió")
             if result not in ("IN_PROGRESS", "PENDING", "QUEUED", "REQUESTED"):
                 raise OnStarError("OnStar no confirmó la ejecución del control")
-            time.sleep(interval)
+            time.sleep(min(interval, max(0, deadline - time.monotonic())))
         raise OnStarError("Terminó la espera sin confirmación; la orden pudo ejecutarse y no se repitió")
 
     def estimated_session_end(self, vin):
         """Local durable estimate, also readable after entry revocation."""
         if self._engine_journal is None:
             raise OnStarError("Registro durable no configurado")
+        lock = _engine_lock_for(canonical_vin(vin))
+        if lock.acquire(blocking=False):
+            try:
+                self._engine_journal.recover_local(vin)
+            finally:
+                lock.release()
         return self._engine_journal.estimated_session_end(vin)
 
     def health(self, vin: str) -> dict:

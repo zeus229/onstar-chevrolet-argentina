@@ -31,6 +31,7 @@ class ButtonTests(unittest.IsolatedAsyncioTestCase):
         client_module = types.ModuleType('button_test_package.client')
         client_module.OnStarError = RuntimeError
         client_module.OnStarAuthError = type("OnStarAuthError", (RuntimeError,), {})
+        client_module.OnStarRejectedError = type("OnStarRejectedError", (RuntimeError,), {})
         path = Path(__file__).resolve().parents[1] / 'custom_components/onstar_uy/button.py'
         spec = importlib.util.spec_from_file_location('button_test_package.button', path)
         module = importlib.util.module_from_spec(spec)
@@ -125,6 +126,7 @@ class ButtonTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(executor.await_count, 2)
             for control in (start, cancel):
                 for error, expected in ((RuntimeError('secret-token'), 'NO_CONFIRMADO'),
+                                        (client_module.OnStarRejectedError('secret-token'), 'RECHAZADO_POR_PROVEEDOR'),
                                         (client_module.OnStarAuthError('secret-token'), 'AUTENTICACION_REQUERIDA')):
                     control.hass.async_add_executor_job = AsyncMock(side_effect=error)
                     state['entry'].async_start_reauth.reset_mock()
