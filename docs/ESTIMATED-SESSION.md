@@ -1,9 +1,9 @@
-# Sesión de arranque estimada (candidata offline)
+# Sesión de arranque estimada
 
-Base de esta extensión: `f91423cc7e7ed55402769e6a261f31f1c9ddb1e5`.
-Solo sandbox: **sin despliegue, Home Assistant real, credenciales, red OnStar ni
-órdenes físicas**. Falta revisión independiente del SHA candidato y validación de
-runtime. No habilitar ni instalar por las instrucciones históricas del README.
+**Estado actual:** incluida en RC3, instalada desde Marketplace y en observación. El arranque y la cancelación fueron comprobados físicamente en RC1; la comprobación de uso del contador en RC3 sigue pendiente. Los detalles de implementación y pruebas de las candidatas anteriores se conservan debajo como referencia histórica.
+
+Base histórica de esta extensión: `f91423cc7e7ed55402769e6a261f31f1c9ddb1e5`.
+La evidencia de esa extensión inicial correspondía exclusivamente a laboratorio; no describe el estado de despliegue actual.
 
 ## Qué muestra
 
@@ -136,11 +136,9 @@ backup anterior, borrar/recrear SQLite, manipular filas o usar versiones que ign
 el journal. Esas operaciones siguen prohibidas; mantener el piloto inaccesible para
 rollback a versiones anteriores al journal. No se ejecutó rollback real en HA.
 
-## Validación presencial futura: una cancelación, oficial de respaldo
+## Protocolo de validación presencial
 
-No autorizada ni realizada en este desarrollo. Los dos arranques físicos en Onix
-Premier 2025 AR fueron informados por el usuario; no verifican esta candidata, la
-cancelación ni el estado físico del motor. myChevrolet no mostrando la sesión de HA
+El propietario confirmó físicamente arranque y cancelación en Onix Premier 2025 en Argentina con RC1. La observación de RC3 continúa; no se da por confirmada aquí la prueba del contador en esa versión. myChevrolet no mostrando la sesión de HA
 no sirve como confirmación de motor apagado.
 
 Con aprobación específica y revisión independiente previa:
