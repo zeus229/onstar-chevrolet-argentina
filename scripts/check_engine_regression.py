@@ -11,7 +11,7 @@ import time
 import types
 from unittest.mock import Mock
 
-BASE = '22971a4f8a8ca226dfb88825aeb4365965a935cd'
+BASE = 'd2f0926a9133c1e73364b2593af90e479265782f'
 ROOT = Path(__file__).resolve().parents[1]
 CLIENT = 'custom_components/onstar_uy/client.py'
 VIN = '1G1AA1AA1A1000001'

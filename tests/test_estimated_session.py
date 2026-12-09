@@ -22,7 +22,7 @@ client = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(client)
 VIN = '1G1AA1AA1A1000001'
 OTHER_VIN = '1G1AA1AA1A1000002'
-BASE = 'f91423cc7e7ed55402769e6a261f31f1c9ddb1e5'
+BASE = '6d625084605a8c82708bc1278eb864b14f3567c2'
 
 
 def load_sensor():
