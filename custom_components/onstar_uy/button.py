@@ -1,7 +1,8 @@
-"""Refresh, observed controls and opt-in unverified engine pilot."""
+"""Refresh and vehicle controls."""
 import asyncio
 from functools import partial
 import json
+import re
 
 from homeassistant.components.button import ButtonEntity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -17,7 +18,6 @@ from . import DOMAIN
 from .client import OnStarAuthError, OnStarError, OnStarRejectedError
 
 REMOTE_START_OPTION = "remote_start_pilot"
-REMOTE_START_ACK = "ACEPTO PILOTO NO VALIDADO"
 ENGINE_ACTIONS = {"start_engine", "cancel_engine_start"}
 
 CONTROL_BUTTONS = (
@@ -27,13 +27,30 @@ CONTROL_BUTTONS = (
     ("cancel_flash", "Apagar destellos", "mdi:car-light-dimmed"),
     ("honk", "Activar bocina", "mdi:bullhorn"),
     ("cancel_honk", "Apagar bocina", "mdi:bullhorn-outline"),
-    ("start_engine", "Arranque remoto (experimental)", "mdi:engine"),
-    ("cancel_engine_start", "Cancelar arranque remoto (experimental)", "mdi:engine-off"),
+    ("start_engine", "Arranque remoto", "mdi:engine"),
+    ("cancel_engine_start", "Cancelar arranque remoto", "mdi:engine-off"),
 )
+
+
+def remote_start_enabled(data, vehicle):
+    if REMOTE_START_OPTION in data:
+        return data[REMOTE_START_OPTION] is True
+    # Onix is the model verified so far; the vehicle/account list does not
+    # supply a validated remote-start capability flag.
+    return bool(re.search(r"\bonix\b", str(vehicle.get("model", "")), re.IGNORECASE))
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
     state = hass.data[DOMAIN][entry.entry_id]
+    if remote_start_enabled(entry.data, state["vehicle"]):
+        from homeassistant.helpers import entity_registry as er
+
+        registry = er.async_get(hass)
+        for action in ENGINE_ACTIONS:
+            entity_id = registry.async_get_entity_id("button", DOMAIN, state["vin"] + "_control_" + action)
+            existing = registry.async_get(entity_id) if entity_id else None
+            if existing is not None and existing.disabled_by == er.RegistryEntryDisabler.INTEGRATION:
+                registry.async_update_entity(entity_id, disabled_by=None)
     async_add_entities([OnStarRefreshButton(state), OnStarDumpButton(state)] + [
         OnStarControlButton(state, *control) for control in CONTROL_BUTTONS])
 
@@ -46,9 +63,10 @@ class OnStarControlButton(ButtonEntity):
         self._client = state["client"]
         self._entry = state["entry"]
         self._vin = state["vin"]
+        self._vehicle = state.get("vehicle", {})
         self._action = action
         if action in ENGINE_ACTIONS:
-            self._attr_entity_registry_enabled_default = False
+            self._attr_entity_registry_enabled_default = self._remote_start_enabled()
         self._control_lock = state["control_lock"]
         self._attr_name = name
         self._attr_icon = icon
@@ -56,14 +74,12 @@ class OnStarControlButton(ButtonEntity):
         self._attr_device_info = {"identifiers": {(DOMAIN, self._vin)}}
         self._result = "SIN_EJECUTAR"
 
-    def _pilot_enabled(self):
-        data = getattr(self._entry, "data", {})
-        return (data.get(REMOTE_START_OPTION) is True
-                and data.get("remote_start_pilot_ack") == REMOTE_START_ACK)
+    def _remote_start_enabled(self):
+        return remote_start_enabled(getattr(self._entry, "data", {}), self._vehicle)
 
     @property
     def available(self):
-        return self._action not in ENGINE_ACTIONS or self._pilot_enabled()
+        return self._action not in ENGINE_ACTIONS or self._remote_start_enabled()
 
     async def _engine_command(self):
         """Own the lock until the executor really finishes, not until the caller cancels."""
@@ -107,8 +123,8 @@ class OnStarControlButton(ButtonEntity):
 
     async def async_press(self):
         if self._action in ENGINE_ACTIONS:
-            if not self._pilot_enabled():
-                raise HomeAssistantError("Piloto de arranque remoto deshabilitado en esta entrada")
+            if not self._remote_start_enabled():
+                raise HomeAssistantError("Arranque remoto deshabilitado en esta entrada")
             if self._control_lock.locked():
                 raise HomeAssistantError("Ya hay un control en curso; esperá su resultado")
             await self._control_lock.acquire()

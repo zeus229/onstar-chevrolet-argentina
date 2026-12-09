@@ -12,10 +12,11 @@ de Argentina siguen pendientes. **No autoriza despliegue, habilitación ni órde
 
 ## Contrato final (sin armado manual por uso)
 
-- Se mantiene la habilitación explícita inicial: `remote_start_pilot is True` y
-  aceptación exacta `ACEPTO PILOTO NO VALIDADO`. Ambos botones experimentales siguen
-  deshabilitados por defecto en el registro. No se retiran entidades ni cambian IDs;
-  la extensión agrega únicamente el sensor explícitamente estimado.
+- Desde RC3, los botones se habilitan por defecto para el modelo Onix sin frase
+  de aceptación. Las deshabilitaciones expresas de la entrada y del registro
+  se conservan. No se retiran entidades ni se renombran los IDs existentes.
+- Si el historial devuelve HTTP 401, el cliente puede renovar la sesión una vez
+  y repetir únicamente el GET de la orden original dentro del mismo plazo.
 - Cada clic explícito elegible admite **internamente un solo intento** de
   `start_engine` o `cancel_engine_start`, únicamente si el journal está limpio.
   No hay botón de armado, token persistente de autorización por intento, rearme

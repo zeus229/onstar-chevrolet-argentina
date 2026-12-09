@@ -1,6 +1,6 @@
 # OnStar Chevrolet Argentina
 
-> **Pre-release `v0.8.4rc1`:** el arranque y la cancelación de esta candidata todavía requieren validación física. Ver [pase a Marketplace](docs/RELEASE-PREFLIGHT.md) y [operación y límites del journal](docs/ENGINE-SAFETY.md). El contador de 15 minutos es una estimación, no una confirmación del estado del motor.
+> **Pre-release `v0.8.4rc3`:** el arranque y la cancelación se comprobaron físicamente con un Chevrolet Onix en Argentina en una candidata anterior; esta actualización aún requiere la última prueba presencial. El contador de 15 minutos es una estimación, no telemetría del motor.
 
 > Derivado MIT de [`dgg006/onstar-chevrolet-uruguay`](https://github.com/dgg006/onstar-chevrolet-uruguay) y de la [versión de Diego](https://github.com/dcupaiolo/onstar-chevrolet-uruguay). Conserva el dominio `onstar_uy` y el protocolo regional de Uruguay. No es oficial de GM, Chevrolet ni OnStar. Ver [bases y sincronización](docs/UPSTREAM.md).
 
@@ -26,7 +26,9 @@ Notas:
 
 ## Instalación de la pre-release
 
-Desde **Ajustes → Marketplace**, agregá `https://github.com/zeus229/onstar-chevrolet-argentina` como repositorio personalizado de tipo **Integración** y elegí `v0.8.4rc1`. Si ya tenés la integración con el dominio `onstar_uy`, respaldá la configuración y seguí el [procedimiento de actualización](docs/RELEASE-PREFLIGHT.md) sin borrar ni recrear la entrada.
+Desde **Ajustes → Marketplace**, agregá `https://github.com/zeus229/onstar-chevrolet-argentina` como repositorio personalizado de tipo **Integración** y elegí `v0.8.4rc3`. Si ya tenés la integración con el dominio `onstar_uy`, respaldá la configuración y seguí el [procedimiento de actualización](docs/RELEASE-PREFLIGHT.md) sin borrar ni recrear la entrada.
+
+Los botones **Arranque remoto** y **Cancelar arranque remoto** se habilitan por defecto cuando el modelo informado es Onix. Requieren un vehículo y plan compatibles; para otros modelos, usá **Reconfigurar** solo si myChevrolet ofrece esa función para tu vehículo. Las deshabilitaciones expresas se conservan. No se reenvía ninguna orden de motor automáticamente; la renovación de sesión durante la confirmación solo continúa consultando la orden original. Gracias a Diego por los hallazgos y las pruebas de regresión de conectividad, consulta de resultados y autenticación.
 
 ## Recomendaciones de uso
 
@@ -52,7 +54,7 @@ Este fork se preparó con asistencia de IA (Claude) y fue revisado por su autor.
 
 Integración comunitaria de Chevrolet OnStar para Home Assistant, instalable mediante HACS.
 
-**Probada con el servidor de OnStar de Uruguay. La compatibilidad con otros países de Latinoamérica no está comprobada.** Las funciones disponibles dependen del vehículo, la cuenta y el plan contratado. No es una integración oficial de GM, Chevrolet ni OnStar.
+**Usa el servicio regional de OnStar; se comprobó con cuentas en Uruguay y con un Onix en Argentina.** Las funciones disponibles dependen del vehículo, la cuenta y el plan contratado. No es una integración oficial de GM, Chevrolet ni OnStar.
 
 ## Configuración del cliente móvil
 

@@ -91,7 +91,7 @@ class RemoteStartTests(unittest.TestCase):
                     with self.assertRaises(client.OnStarError) as raised:
                         self.invoke(c, action)
                     self.assertNotIn('PRIVATE', str(raised.exception))
-                    self.assertEqual(c._request.call_count, 2)
+                    self.assertEqual(c._request.call_count, 3 if failure == (401, 'PRIVATE') else 2)
                     self.assertEqual(sum(call.kwargs.get('method') == 'POST' for call in c._request.call_args_list), 1)
 
     def test_timeout_is_unknown_not_failure_or_physical_state(self):
