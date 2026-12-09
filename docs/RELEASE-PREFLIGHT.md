@@ -1,4 +1,4 @@
-# Pase a un repositorio personalizado de HACS
+# Pase a un repositorio personalizado de Marketplace (HACS)
 
 ## Origen y preservación
 
@@ -8,7 +8,7 @@ Original MIT: `dgg006/onstar-chevrolet-uruguay` v0.8.3. Base con sensores de Die
 
 ## Compatibilidad de actualización
 
-- El paquete queda en `custom_components/onstar_uy`; el dominio y los IDs deben conservarse. Agregar el repositorio personalizado de tipo Integración en HACS. Para instalar una versión etiquetada, publicar una **release** de GitHub (no solo un tag); seleccionar manualmente la RC.
+- El paquete queda en `custom_components/onstar_uy`; el dominio y los IDs deben conservarse. Desde HA 2026.11 usar **Ajustes → Marketplace**; el enlace `hacs_repository` de tipo `integration` abre allí y permite agregar el repositorio personalizado. Requiere que GitHub esté conectado en Marketplace. Para instalar una versión etiquetada, publicar una **release** de GitHub (no solo un tag); habilitar la pre-release de este repositorio y seleccionar la RC. No reinstalar HACS ni habilitar actualizaciones automáticas durante el piloto.
 - Antes de descargar la versión que excluye la clave del cliente: mantener la configuración avanzada vigente o trasladar la configuración efectiva a `onstar_uy_private.json` junto a `configuration.yaml` mediante la sesión privada de administración de HA. Confirmar que la ruta existente y los valores privados funcionan **sin** depender del directorio reemplazado; nunca pegar la clave en un ticket o chat. No recrear la entrada ni modificar `.storage` manualmente.
 - Desactivar las dos órdenes experimentales antes del pase, revisar que no haya una orden en vuelo, respaldar el árbol exacto en uso y conservar su checksum en privado. Conservar el registro SQLite actual y los datos nuevos externos al componente también durante rollback. Evitar que dos catálogos distintos gestionen a la vez el mismo dominio; no desinstalar los archivos por un cambio de tracking sin comprobar sus efectos.
 - Descargar la release verificada, revisar la configuración y reiniciar Core en la ventana acordada. Comparar existencia, disponibilidad e identidad de la entrada, sensores (incluidas las cuatro presiones), contador y dos botones contra el inventario previo. No editar Lovelace; comprobar que sus referencias anteriores sigan resolviendo. Si hay problemas, restaurar solo el árbol de código verificado con mandos de motor inaccesibles y volver a comprobar Core. No restaurar un estado durable anterior al envío de un comando.
@@ -19,4 +19,4 @@ Original MIT: `dgg006/onstar-chevrolet-uruguay` v0.8.3. Base con sensores de Die
 - [OnStarJS](https://github.com/samrum/OnStarJS) y [OnStarJS2](https://github.com/BigThunderSR/OnStarJS) son de la misma familia; el segundo consulta el historial por GET con un límite configurable y distingue timeout de rechazo. [onstar2mqtt](https://github.com/BigThunderSR/onstar2mqtt) usa la biblioteca; no es validación independiente del protocolo regional. No portar autenticación norteamericana ni mecanismos de retry de POST.
 - [Scrypted OnStar](https://github.com/natereprogle/scrypted-onstar) usa OnStarJS2 y su indicador de 15 min es una aproximación de UI ante falta de telemetría física. No acredita apagado ni persistencia tras reinicio.
 - [Volvo en HA](https://github.com/home-assistant/core/blob/2026.12.1/homeassistant/components/volvo/lock.py) separa control de datos del coordinador y comunica fallos con excepciones de Home Assistant. La [biblioteca histórica de BMW](https://bimmer-connected.readthedocs.io/en/stable/_modules/bimmer_connected/vehicle/remote_services.html) manda una orden, consulta su `eventId` y tipa estados; intervalo 3,5 s y presupuesto de polling 240 s. No copiar su supuesto de éxito si falta el identificador. Ningún valor externo reemplaza la evidencia regional.
-- [Metadatos y releases de HACS](https://www.hacs.dev/docs/publish/start/).
+- [Marketplace: repositorios, versiones y migración desde HACS](https://www.home-assistant.io/integrations/marketplace/) y [metadatos](https://contributors.home-assistant.io/marketplace/how-it-works/).
