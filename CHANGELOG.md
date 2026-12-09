@@ -1,5 +1,10 @@
 # Cambios
 
+## v0.8.4rc2 — resultado durable de arranque y cancelación
+
+- Tras un `SUCCESS` del historial de OnStar, SQLite registra `confirmed` junto con el cierre de la orden. Una orden cerrada no bloqueaba antes ni bloquea ahora; las ventanas antiguas pueden conservar la etiqueta `uncertain`, pero el estado efectivo es `attempts.resolved`.
+- Un identificador de solicitud sin confirmación sigue siendo insuficiente para cerrar la orden. No se modifica la precaución para resultados inciertos, no se reenvían órdenes y se conserva el contador estimado de 15 minutos.
+
 ## Sin publicar — piloto de arranque remoto no validado
 
 - La exclusión de arranque/cancelación es compartida por VIN entre clientes y entradas durante la vida del proceso. Recargar la entrada o cancelar la espera no libera una orden cuyo hilo sigue enviando o consultando el resultado; otros VIN permanecen independientes.

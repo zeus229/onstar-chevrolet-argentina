@@ -379,6 +379,9 @@ class EngineJournal:
             if db.execute("UPDATE attempts SET resolved=2 WHERE vin=? AND attempt=? AND resolved=0 "
                           "AND request_id IS NOT NULL", (vin, attempt)).rowcount != 1:
                 raise ValueError()
+            # This window no longer blocks admission once the attempt is resolved.
+            # Keep its original timestamps as history, but record the terminal outcome.
+            db.execute("UPDATE engine_windows SET outcome='confirmed' WHERE attempt=?", (attempt,))
             db.execute("CREATE TABLE IF NOT EXISTS estimated_sessions ("
                        "attempt TEXT PRIMARY KEY NOT NULL, ends_at REAL NOT NULL)")
             if estimated_end is not None:

@@ -79,7 +79,11 @@ class DurableEngineTests(unittest.TestCase):
         c = self.make_client()
         for action in ACTIONS:
             self.assertEqual(self.command(c, action), 'PROVEEDOR_CONFIRMADO_MOTOR_NO_VERIFICADO')
-            self.assertEqual(self.journal.inspect(VIN)[0][1:], (action, 'fake/request', 2))
+            attempt, *details = self.journal.inspect(VIN)[0]
+            self.assertEqual(tuple(details), (action, 'fake/request', 2))
+            with closing(sqlite3.connect(self.path)) as db:
+                self.assertEqual(db.execute("SELECT outcome FROM engine_windows WHERE attempt=?",
+                                            (attempt,)).fetchone(), ('confirmed',))
         replacement = self.make_client('fake-B')
         self.command(replacement)
         self.assertEqual(len(self.journal.inspect(VIN)), 3)
@@ -93,6 +97,9 @@ class DurableEngineTests(unittest.TestCase):
             self.pending(c, action)
             row = self.journal.inspect(VIN)[0]
             self.assertEqual(row[1:], (action, 'fake/request', 0))
+            with closing(sqlite3.connect(self.path)) as db:
+                self.assertEqual(db.execute("SELECT outcome FROM engine_windows WHERE attempt=?",
+                                            (row[0],)).fetchone(), ('uncertain',))
             self.assert_blocked(c)
             self.assertEqual(c._request.call_count, 1)
             c.revoke_engine()
