@@ -1,10 +1,17 @@
 # OnStar Chevrolet Argentina
 
-> **Pre-release `v0.8.4rc3`:** el arranque y la cancelación se comprobaron físicamente con un Chevrolet Onix en Argentina en una candidata anterior; esta actualización aún requiere la última prueba presencial. El contador de 15 minutos es una estimación, no telemetría del motor.
+> **Pre-release `v0.8.4rc3`:** el arranque y la cancelación se comprobaron físicamente con un Chevrolet Onix en Argentina en una candidata anterior; RC3 se instaló desde Marketplace el 9 de diciembre de 2026 y está en observación de uso; todavía no se declara estable. El contador de 15 minutos es una estimación, no telemetría del motor.
 
 > Derivado MIT de [`dgg006/onstar-chevrolet-uruguay`](https://github.com/dgg006/onstar-chevrolet-uruguay) y de la [versión de Diego](https://github.com/dcupaiolo/onstar-chevrolet-uruguay). Conserva el dominio `onstar_uy` y el protocolo regional de Uruguay. No es oficial de GM, Chevrolet ni OnStar. Ver [bases y sincronización](docs/UPSTREAM.md).
 
-## Qué agrega el derivado
+## Nuestras mejoras
+
+- Arranque remoto y cancelación, comprobados físicamente en un Onix Premier 2025 en Argentina con RC1.
+- Contador estimado de 15 minutos desde la confirmación de OnStar; no representa telemetría del motor.
+- Recuperación temporal ante resultados inciertos, sin reenvíos automáticos ni bloqueo indefinido.
+- RC2 registra correctamente las confirmaciones en SQLite; RC3 mejora la robustez de las consultas y la autenticación, y elimina la aceptación experimental.
+
+## Mejoras heredadas de Diego
 
 Todo lo de la versión original más lo siguiente. Los nombres de entidad dependen del nombre que le pongas a la integración (acá se muestran como los ve HA por defecto).
 
@@ -40,11 +47,11 @@ Los botones **Arranque remoto** y **Cancelar arranque remoto** se habilitan por 
 
 Los sensores de plantilla, la tarjeta del auto en el dashboard y las automatizaciones propias de Diego (consumo y repostaje con Drivvo, saldo de combustible, estacionamiento) viven en su configuración de HA y no forman parte de la integración.
 
-## Cambios respecto del original
+## Cambios de la base de Diego respecto del original
 
 Siete commits sobre `v0.8.3` de `dgg006/onstar-chevrolet-uruguay`: botón de volcado de diagnóstico, diagnóstico avanzado (sensor general y problema general), fecha del último cambio de aceite, presión por rueda y un binary sensor de problema por sistema; más los tests correspondientes. La comparación completa está en [`main...release/diego`](https://github.com/dcupaiolo/onstar-chevrolet-uruguay/compare/main...release/diego).
 
-Este fork se preparó con asistencia de IA (Claude) y fue revisado por su autor.
+La base de Diego se preparó con asistencia de IA (Claude) y fue revisada por su autor. Las mejoras de Argentina se detallan en el [CHANGELOG](CHANGELOG.md).
 
 ---
 
@@ -66,6 +73,7 @@ Esta distribución no incluye la clave de firma del cliente. Proporcionarla en *
 - Ubicación y solicitud de actualización de datos al vehículo.
 - Bloquear y desbloquear puertas.
 - Activar y detener destellos de luces y bocina.
+- Arranque remoto y cancelación en vehículos y planes compatibles; contador estimado de 15 minutos.
 - Sensores experimentales de ventanas y cierres, que muestran desconocido si no hay datos.
 
 Los comandos de luces y bocina usan la duración predeterminada de la app. Los botones de apagado permiten detenerlos antes y comparten la orden de cancelación, que puede detener ambas acciones. Una orden no se reenvía automáticamente si su resultado es incierto.
@@ -112,9 +120,10 @@ Los decimales de presentación se pueden ajustar en Home Assistant; los valores 
 | Acceso al servidor de Uruguay | Comprobado |
 | Diagnósticos, ubicación y actualización | Comprobados |
 | Comandos de puertas, luces y bocina | Comprobados |
+| Arranque y cancelación en Onix Premier 2025, Argentina | Comprobados físicamente en RC1; RC3 en observación |
 | Lectura del estado de ventanas y bloqueos | Experimental; sin datos en el vehículo de prueba |
 | Otros modelos, planes y cuentas | Depende de los datos y permisos que entregue OnStar |
-| Otros países de Latinoamérica | Sin verificar |
+| Otros países de Latinoamérica distintos de Argentina y Uruguay | Sin verificar |
 
 Que el servidor anuncie una capacidad no garantiza que entregue una lectura. Los sensores experimentales se pueden desactivar individualmente.
 
