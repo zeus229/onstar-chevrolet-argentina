@@ -2,14 +2,20 @@
 
 Candidata local sobre `22971a4f8a8ca226dfb88825aeb4365965a935cd`, conservando
 las entidades del fork Diego. La aprobación offline de esa base **no se extiende**
-a esta candidata. Revisión independiente, staging de Core real y contrato regional
+a esta candidata. La extensión de [sesión estimada](ESTIMATED-SESSION.md), sobre
+`f91423cc7e7ed55402769e6a261f31f1c9ddb1e5`, agrega un sensor local de 15 minutos
+desde recepción de SUCCESS del proveedor, **no telemetría del motor**. Su evidencia
+actual y protocolo presencial futuro están en ese documento; la tabla final de
+este documento conserva la evidencia histórica del journal anterior.
+Revisión independiente, staging de Core real y contrato regional
 de Argentina siguen pendientes. **No autoriza despliegue, habilitación ni órdenes reales.**
 
 ## Contrato final (sin armado manual por uso)
 
 - Se mantiene la habilitación explícita inicial: `remote_start_pilot is True` y
   aceptación exacta `ACEPTO PILOTO NO VALIDADO`. Ambos botones experimentales siguen
-  deshabilitados por defecto en el registro. No se agregan ni retiran entidades.
+  deshabilitados por defecto en el registro. No se retiran entidades ni cambian IDs;
+  la extensión agrega únicamente el sensor explícitamente estimado.
 - Cada clic explícito elegible admite **internamente un solo intento** de
   `start_engine` o `cancel_engine_start`, únicamente si el journal está limpio.
   No hay botón de armado, token persistente de autorización por intento, rearme

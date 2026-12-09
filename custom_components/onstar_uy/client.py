@@ -179,15 +179,57 @@ class EngineJournal:
         if self.inspect(vin)[0][2] != request_id:
             raise OnStarError("No se pudo verificar requestId")
 
-    def confirm_provider(self, vin, attempt):
-        """Only after unambiguous SUCCESS; retain evidence, not physical telemetry."""
+    def confirm_provider(self, vin, attempt, *, estimated_end=None):
+        """Atomically retain SUCCESS and its local estimate, never physical telemetry.
+
+        The auxiliary table is additive: version 1 attempts/admission and the old
+        CLI remain unchanged. Old-code SUCCESS rows have no estimate and mask older
+        estimates, so rollback/upgrade cannot resurrect a previously cancelled one.
+        """
         with self._db() as db:
             if db.execute("UPDATE attempts SET resolved=2 WHERE vin=? AND attempt=? AND resolved=0 "
                           "AND request_id IS NOT NULL", (vin, attempt)).rowcount != 1:
                 raise ValueError()
+            db.execute("CREATE TABLE IF NOT EXISTS estimated_sessions ("
+                       "attempt TEXT PRIMARY KEY NOT NULL, ends_at REAL NOT NULL)")
+            if estimated_end is not None:
+                if not math.isfinite(estimated_end):
+                    raise ValueError()
+                db.execute("INSERT INTO estimated_sessions VALUES (?, ?)", (attempt, estimated_end))
         row = self.inspect(vin)[0]
         if row[0] != attempt or row[3] != 2:
             raise OnStarError("Cierre durable no verificado")
+
+    def estimated_session_end(self, vin):
+        """Read the latest durable SUCCESS only; no network, recovery or writes.
+
+        A failed/pending/reconciled attempt never changes the estimate. A newer
+        SUCCESS from old software masks it even if that software knows no table.
+        """
+        vin = canonical_vin(vin)
+        try:
+            # No BEGIN IMMEDIATE: the UI reader must never reserve the writer
+            # slot used by physical-command admission. Snapshot all reads together.
+            with closing(sqlite3.connect(self.path.resolve().as_uri() + "?mode=ro", uri=True, timeout=0)) as db:
+                db.execute("BEGIN")
+                if db.execute("PRAGMA user_version").fetchone() != (1,):
+                    raise ValueError()
+                row = db.execute("SELECT attempt, action FROM attempts WHERE vin=? AND resolved=2 "
+                                 "ORDER BY rowid DESC LIMIT 1", (vin,)).fetchone()
+                if not row or row[1] != "start_engine":
+                    return None
+                if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
+                                  "AND name='estimated_sessions'").fetchone():
+                    return None
+                end = db.execute("SELECT ends_at FROM estimated_sessions WHERE attempt=?", (row[0],)).fetchone()
+                if not end:
+                    return None
+                if (not isinstance(end[0], (float, int)) or not math.isfinite(end[0])
+                        or not 0 <= end[0] <= 253402300799):
+                    raise ValueError()
+                return end[0]
+        except Exception:
+            raise OnStarError("Estimación local inaccesible o inválida") from None
 
     def reconcile(self, vin, attempt, *, acknowledgement):
         """Human-only, exact pending attempt; never dispatches or logs into OnStar."""
@@ -486,7 +528,6 @@ class OnStarClient:
                     # No persisted per-attempt authorization or separate arm.
                     attempt = journal.reserve(vin, action)
                 self._control(vin, action, timeout, interval, engine_attempt=attempt)
-                journal.confirm_provider(vin, attempt)
             return "PROVEEDOR_CONFIRMADO_MOTOR_NO_VERIFICADO"
         except OnStarAuthError:
             raise OnStarAuthError("Autenticación requerida; no se repitió la orden") from None
@@ -561,11 +602,22 @@ class OnStarClient:
             except (ValueError, KeyError, TypeError):
                 raise OnStarError("Respuesta de confirmación inválida; no se repitió") from None
             if result == "SUCCESS":
+                if engine:
+                    # User-facing estimate anchored to the first provider SUCCESS
+                    # received here, NOT physical execution, POST or disk commit.
+                    estimated_end = time.time() + 15 * 60 if action == "start_engine" else None
+                    self._engine_journal.confirm_provider(vin, engine_attempt, estimated_end=estimated_end)
                 return result
             if result not in ("IN_PROGRESS", "PENDING", "QUEUED", "REQUESTED"):
                 raise OnStarError("OnStar no confirmó la ejecución del control")
             time.sleep(interval)
         raise OnStarError("Terminó la espera sin confirmación; la orden pudo ejecutarse y no se repitió")
+
+    def estimated_session_end(self, vin):
+        """Local durable estimate, also readable after entry revocation."""
+        if self._engine_journal is None:
+            raise OnStarError("Registro durable no configurado")
+        return self._engine_journal.estimated_session_end(vin)
 
     def health(self, vin: str) -> dict:
         return self.get("/api/v1/vh/vehiclehealth/v1/healthstatus/" + urllib.parse.quote(vin, safe=""))

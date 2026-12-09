@@ -46,10 +46,13 @@ TIRE_SENSORS = (
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
+    from .estimated_session import OnStarEstimatedSession
+
     state = hass.data[DOMAIN][entry.entry_id]
     async_add_entities([OnStarSensor(state, *description) for description in SENSORS]
                        + [OnStarTireSensor(state, *description) for description in TIRE_SENSORS]
-                       + [OnStarOilChangeDate(state), OnStarAdvancedDiagnostics(state)])
+                       + [OnStarOilChangeDate(state), OnStarAdvancedDiagnostics(state),
+                          OnStarEstimatedSession(state)])
 
 
 class OnStarSensor(CoordinatorEntity, SensorEntity):

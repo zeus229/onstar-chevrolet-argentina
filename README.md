@@ -6,6 +6,9 @@
 > incluso después de reinicio o reauth, hasta reconciliación humana. Ver
 > [operación y límites del journal](docs/ENGINE-SAFETY.md); las instrucciones históricas
 > de instalación de abajo no autorizan desplegar ni habilitar esta candidata.
+> Se agrega un [contador de sesión estimada](docs/ESTIMATED-SESSION.md): 15 minutos
+> desde la recepción de SUCCESS del proveedor, persistente tras reinicio/reload,
+> sin nuevas consultas remotas. **No indica ni garantiza motor encendido/apagado.**
 
 > **Esto es un fork** de [`dgg006/onstar-chevrolet-uruguay`](https://github.com/dgg006/onstar-chevrolet-uruguay) (v0.8.3), con sensores agregados y tests. El código base y casi toda la documentación de más abajo son del autor original. **No es oficial de GM, Chevrolet ni OnStar.** Cuando el autor incorpore estos cambios (o los que le propuse en su [issue #3](https://github.com/dgg006/onstar-chevrolet-uruguay/issues/3)), conviene volver a la versión original.
 

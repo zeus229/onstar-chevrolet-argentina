@@ -32,9 +32,9 @@ def remember_and_die(*args):
     return result
 c._engine_journal.remember_request = remember_and_die
 confirm = c._engine_journal.confirm_provider
-def confirm_and_die(*args):
+def confirm_and_die(*args, **kwargs):
     if phase == 'before_close': die()
-    return confirm(*args)
+    return confirm(*args, **kwargs)
 c._engine_journal.confirm_provider = confirm_and_die
 c.control(vin, action, engine_start_enabled=True)
 die()
