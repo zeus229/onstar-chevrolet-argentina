@@ -1,8 +1,13 @@
 # Cambios
 
+## v0.8.4 — versión estable
+
+- Cierre del desarrollo: el propietario validó varias veces el arranque remoto y su cancelación en un Onix Premier 2025 en Argentina, desde la versión instalada por Marketplace.
+- Promueve a estable el código funcional de `v0.8.4rc3` (`39b276c`) sin cambios. Solo se actualizan la versión del manifest y la documentación. Se conservan la configuración privada de autenticación, los créditos y el historial de releases.
+
 ## v0.8.4rc3 — robustez de consultas y arranque remoto
 
-Instalada desde Marketplace el 9 de diciembre de 2026; el propietario confirmó que desaparecieron los avisos experimentales. En observación de uso; no es una versión estable. Validación informada para el commit 39b276c: 165 pruebas offline y 9 con Home Assistant Core, más revisión independiente.
+Instalada desde Marketplace el 9 de diciembre de 2026; el propietario confirmó que desaparecieron los avisos experimentales y posteriormente validó físicamente el arranque y la cancelación. Validación del commit `39b276c`: 165 pruebas offline y 9 con Home Assistant Core, más revisión independiente.
 
 - Si falla la solicitud de datos nuevos, se consulta la caché regional y, si tampoco responde, se conservan las últimas lecturas disponibles en Home Assistant. Un rechazo de autenticación sigue solicitando reautenticación.
 - Un HTTP 401 durante la confirmación permite renovar una vez y consultar la misma orden dentro del plazo original. Las consultas concurrentes comparten la renovación y los controles físicos no se reenvían.

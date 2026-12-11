@@ -1,6 +1,6 @@
 # Sesión de arranque estimada
 
-**Estado actual:** incluida en RC3, instalada desde Marketplace y en observación. El arranque y la cancelación fueron comprobados físicamente en RC1; la comprobación de uso del contador en RC3 sigue pendiente. Los detalles de implementación y pruebas de las candidatas anteriores se conservan debajo como referencia histórica.
+**Estado actual:** incluida en `v0.8.4` estable. El propietario comprobó repetidamente el arranque y la cancelación con el mismo código funcional instalado desde Marketplace. El contador se verificó con pruebas automatizadas; es una estimación y no telemetría. Los detalles de las candidatas anteriores se conservan como referencia histórica.
 
 Base histórica de esta extensión: `f91423cc7e7ed55402769e6a261f31f1c9ddb1e5`.
 La evidencia de esa extensión inicial correspondía exclusivamente a laboratorio; no describe el estado de despliegue actual.
@@ -138,7 +138,7 @@ rollback a versiones anteriores al journal. No se ejecutó rollback real en HA.
 
 ## Protocolo de validación presencial
 
-El propietario confirmó físicamente arranque y cancelación en Onix Premier 2025 en Argentina con RC1. La observación de RC3 continúa; no se da por confirmada aquí la prueba del contador en esa versión. myChevrolet no mostrando la sesión de HA
+El propietario confirmó físicamente arranque y cancelación en un Onix Premier 2025 en Argentina con el código promovido a estable. La observación física de los comandos no convierte al contador en telemetría. Que myChevrolet no muestre la sesión de HA
 no sirve como confirmación de motor apagado.
 
 Con aprobación específica y revisión independiente previa:
