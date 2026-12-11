@@ -7,11 +7,11 @@ a esta candidata. La extensión de [sesión estimada](ESTIMATED-SESSION.md), sob
 desde recepción de SUCCESS del proveedor, **no telemetría del motor**. Su evidencia
 actual y protocolo presencial futuro están en ese documento; la tabla final de
 este documento conserva la evidencia histórica del journal anterior.
-Los apartados históricos describen el estado de aquellas candidatas. RC1 se instaló y el propietario comprobó físicamente arranque y cancelación en Argentina. RC3 superó, según el informe de desarrollo, 165 pruebas offline y 9 con Core, y fue instalada desde Marketplace el 9 de diciembre de 2026; está en observación.
+Los apartados históricos describen el estado de aquellas candidatas. La versión estable `v0.8.4` conserva el código funcional de RC3, instalada desde Marketplace y validada mediante 165 pruebas offline, 9 con Core, revisión independiente y varias pruebas físicas de arranque y cancelación realizadas por el propietario en Argentina.
 
 ## Contrato final (sin armado manual por uso)
 
-- Desde RC3, los botones se habilitan por defecto para el modelo Onix sin frase
+- Los botones se habilitan por defecto para el modelo Onix sin frase
   de aceptación. Las deshabilitaciones expresas de la entrada y del registro
   se conservan. No se retiran entidades ni se renombran los IDs existentes.
 - Si el historial devuelve HTTP 401, el cliente puede renovar la sesión una vez
@@ -81,7 +81,7 @@ Responder `REGISTRO NUEVO SIN ORDENES PREVIAS`. Rechaza archivos existentes; no 
 reset, force ni reparación. No borrar/renombrar un journal para repetir provisión.
 Tras fallo, dejar bloqueado e investigar. Setup no exige el journal para sensores
 o controles preexistentes: sin él se bloquea exclusivamente el piloto de motor.
-Desde RC3, no existe frase de aceptación. Los controles se habilitan por defecto para Onix y se respetan las deshabilitaciones expresas. La provisión del journal y la compatibilidad del vehículo y plan siguen siendo necesarias. Esto se hace inicialmente,
+No existe frase de aceptación. Los controles se habilitan por defecto para Onix y se respetan las deshabilitaciones expresas. La provisión del journal y la compatibilidad del vehículo y plan siguen siendo necesarias. Esto se hace inicialmente,
 **no es un paso manual de armado para cada uso**.
 
 ### Uso normal

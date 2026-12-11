@@ -2,7 +2,7 @@
 
 Integración comunitaria de Chevrolet OnStar para Home Assistant, compatible con el servicio regional de Argentina y Uruguay. Permite consultar información del vehículo, recibir diagnósticos y ejecutar controles remotos desde Home Assistant.
 
-**Versión disponible:** [v0.8.4rc3](https://github.com/zeus229/onstar-chevrolet-argentina/releases/tag/v0.8.4rc3), preliminar en observación de uso. El arranque y la cancelación se comprobaron físicamente en un Chevrolet Onix Premier 2025 en Argentina con RC1. RC3 está instalada desde el 9 de diciembre de 2026; su validación de uso continúa.
+**Versión estable:** [v0.8.4](https://github.com/zeus229/onstar-chevrolet-argentina/releases/tag/v0.8.4). Conserva el código funcional que el propietario validó en su Chevrolet Onix Premier 2025 en Argentina, con varias pruebas físicas exitosas de arranque remoto y cancelación. Con esta publicación se da por cerrado el desarrollo de esta versión.
 
 No es una integración oficial de GM, Chevrolet ni OnStar. Las funciones disponibles dependen del vehículo, la cuenta y el plan contratado.
 
@@ -54,7 +54,7 @@ La configuración se guarda de forma privada en Home Assistant, mediante **Confi
 [![Abrir repositorio en Home Assistant](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=zeus229&repository=onstar-chevrolet-argentina&category=integration)
 
 1. En **Ajustes → Marketplace**, agregar `https://github.com/zeus229/onstar-chevrolet-argentina` como repositorio personalizado de tipo **Integración**.
-2. Incluir versiones preliminares y seleccionar `v0.8.4rc3`. Descargar e instalar. Reiniciar Home Assistant.
+2. Seleccionar la versión estable `v0.8.4`. Descargar e instalar. Reiniciar Home Assistant.
 3. En **Ajustes → Dispositivos y servicios → Agregar integración**, buscar **OnStar Chevrolet Argentina**.
 4. Ingresar correo y contraseña de myChevrolet. Configurar de forma privada el cliente móvil desde **Configuración avanzada** o mediante `onstar_uy_private.json` junto a `configuration.yaml`. Consultar [configuración del cliente](docs/CLAVE-CLIENTE.md).
 5. Seleccionar el vehículo si la cuenta tiene más de uno.
@@ -90,14 +90,14 @@ En **Configuración avanzada** se puede ajustar el identificador, la clave y la 
 | Presión medida de los cuatro neumáticos | Comprobada con un Onix; comparación con myChevrolet con diferencia de ±1 PSI según las pruebas documentadas. |
 | Diagnóstico y mantenimiento | Lecturas y diagnóstico avanzado comprobados; los datos disponibles varían según el vehículo. |
 | Bloqueo y desbloqueo, luces y bocina | Comprobados en el desarrollo regional. |
-| Arranque remoto y cancelación | Comprobados físicamente en Onix Premier 2025, Argentina, con RC1. RC3 en observación. |
-| Contador de 15 minutos | Validado mediante pruebas automatizadas; comprobación de uso de RC3 pendiente. |
+| Arranque remoto y cancelación | Comprobados físicamente varias veces por el propietario en un Onix Premier 2025 en Argentina, con el mismo código funcional de esta versión. |
+| Contador de 15 minutos | Verificado mediante pruebas automatizadas. Muestra una estimación, no el estado físico del motor. |
 | Instalación y actualizaciones desde Marketplace | Instalación inicial y actualización a RC3 comprobadas. El cotejo tras la migración inicial conservó los 49 entity IDs, sin faltantes ni duplicados. |
 | Ventanas y estado físico de cierres | Experimentales; sin datos en el vehículo de prueba. |
 | Otros modelos, planes y cuentas | Sujetos a compatibilidad y permisos de OnStar. |
 | Otros países de Latinoamérica | Sin verificar, salvo Argentina y Uruguay. |
 
-### Pruebas de software de RC3
+### Pruebas de software
 
 Según el informe de validación del commit `39b276c`, se superaron **165 pruebas offline y 9 con Home Assistant Core (174 en total)**, además de una revisión independiente. Cubren sensores, configuración, autenticación, recuperación de lecturas, renovación de sesión durante la confirmación, exclusión de comandos duplicados, persistencia y contador. Las pruebas con transporte simulado no sustituyen una comprobación física del vehículo.
 
